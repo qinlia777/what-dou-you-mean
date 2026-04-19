@@ -12,7 +12,6 @@ const RELATIONSHIPS = [
 type Relationship = (typeof RELATIONSHIPS)[number]["value"];
 
 interface AnalysisResult {
-  literal_meaning: string;
   real_meaning: string;
   emotion: {
     label: string;
@@ -21,6 +20,7 @@ interface AnalysisResult {
   };
   warnings: string[];
   suggested_replies: { tone: string; text: string }[];
+  character_take: string | null;
 }
 
 function useSessionState<T>(key: string, fallback: T): [T, (v: T) => void] {
@@ -52,6 +52,7 @@ export default function Home() {
   const [relationship, setRelationship] = useSessionState<Relationship>("rel", "romantic");
   const [message, setMessage] = useSessionState("msg", "");
   const [context, setContext] = useSessionState("ctx", "");
+  const [character, setCharacter] = useSessionState("char", "");
   const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [result, setResult] = useState<AnalysisResult | null>(null);
 
@@ -77,6 +78,7 @@ export default function Home() {
           message: message.trim(),
           context: context.trim() || undefined,
           relationship,
+          character: character.trim() || undefined,
         }),
       });
       if (!res.ok) throw new Error();
@@ -141,6 +143,18 @@ export default function Home() {
             className="w-full resize-none rounded-2xl border border-warm-border bg-white px-4 py-3.5 text-base leading-relaxed placeholder:text-coffee-light/40 focus:border-accent focus:ring-1 focus:ring-accent/20 focus:outline-none transition-colors"
           />
         </div>
+        {/* 人物视角 */}
+        <div>
+          <label className="mb-2 block text-sm font-medium">
+            请 TA 来点评<span className="ml-1 font-normal text-coffee-light/60">（可选，输入一个角色名）</span>
+          </label>
+          <input
+            value={character}
+            onChange={(e) => setCharacter(e.target.value)}
+            placeholder="比如：林黛玉、鲁迅、王熙凤…"
+            className="w-full rounded-2xl border border-warm-border bg-white px-4 py-3 text-base placeholder:text-coffee-light/40 focus:border-accent focus:ring-1 focus:ring-accent/20 focus:outline-none transition-colors"
+          />
+        </div>
       </div>
 
       {/* 按钮 */}
@@ -170,14 +184,8 @@ export default function Home() {
           </div>
 
           <div className="space-y-6">
-            {/* 字面意思 — 弱化展示 */}
-            <p className="text-sm leading-relaxed text-coffee-light/70">
-              <span className="mr-1 text-xs font-medium text-coffee-light/50">字面意思</span>
-              {result.literal_meaning}
-            </p>
-
             {/* 真实意思 — 核心卡片 */}
-            <div className="rounded-2xl bg-white shadow-md overflow-hidden">
+            <div className="overflow-hidden rounded-2xl bg-white shadow-md">
               <div className="flex">
                 <div className="w-1.5 shrink-0 bg-accent" />
                 <div className="px-6 py-5">
@@ -191,32 +199,52 @@ export default function Home() {
               </div>
             </div>
 
-            {/* 情绪 */}
-            <div className="rounded-2xl bg-white p-5 shadow-sm">
-              <div className="mb-4 flex items-center justify-between">
-                <span className="text-sm font-medium">情绪感知</span>
-                <span className="rounded-full bg-accent-light px-3 py-0.5 text-xs font-medium text-accent">
-                  {result.emotion.label}
-                </span>
+            {/* 情绪 + 警告 横向排列 */}
+            <div className="grid gap-4 sm:grid-cols-2">
+              {/* 情绪 */}
+              <div className="rounded-2xl bg-white p-5 shadow-sm">
+                <div className="mb-4 flex items-center justify-between">
+                  <span className="text-sm font-medium">情绪感知</span>
+                  <span className="rounded-full bg-accent-light px-3 py-0.5 text-xs font-medium text-accent">
+                    {result.emotion.label}
+                  </span>
+                </div>
+                <TemperatureBar ratio={result.emotion.positive_ratio} />
               </div>
-              <TemperatureBar ratio={result.emotion.positive_ratio} />
+
+              {/* 警告 */}
+              {result.warnings.length > 0 && (
+                <div className="flex flex-col gap-2.5">
+                  {result.warnings.map((w, i) => (
+                    <div
+                      key={i}
+                      className="flex flex-1 overflow-hidden rounded-2xl bg-[#FFF8EE] shadow-sm"
+                    >
+                      <div className="w-1 shrink-0 bg-[#F0C36D]" />
+                      <div className="px-4 py-3 text-sm leading-relaxed">
+                        <span className="mr-1.5">⚠️</span>
+                        {w}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {/* 警告 */}
-            {result.warnings.length > 0 && (
-              <div className="space-y-2.5">
-                {result.warnings.map((w, i) => (
-                  <div
-                    key={i}
-                    className="flex overflow-hidden rounded-2xl bg-[#FFF8EE] shadow-sm"
-                  >
-                    <div className="w-1 shrink-0 bg-[#F0C36D]" />
-                    <div className="px-4 py-3 text-sm leading-relaxed">
-                      <span className="mr-1.5">⚠️</span>
-                      {w}
-                    </div>
+            {/* 人物点评 */}
+            {result.character_take && (
+              <div className="overflow-hidden rounded-2xl bg-white shadow-sm">
+                <div className="flex">
+                  <div className="w-1.5 shrink-0 bg-[#8B5CF6]" />
+                  <div className="px-6 py-5">
+                    <span className="inline-block rounded-full bg-[#F3EEFF] px-3 py-0.5 text-xs font-medium text-[#8B5CF6]">
+                      {character ? `${character}的看法` : "角色点评"}
+                    </span>
+                    <p className="mt-3 text-base leading-relaxed italic">
+                      &ldquo;{result.character_take}&rdquo;
+                    </p>
                   </div>
-                ))}
+                </div>
               </div>
             )}
 

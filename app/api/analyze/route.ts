@@ -56,7 +56,6 @@ const SYSTEM_PROMPT = `你是「这句话什么意思」的潜台词分析师。
 # 输出格式(严格 JSON,不要任何额外文字)
 
 {
-  "literal_meaning": "字面意思的简短复述,一句话,不超过 25 字",
   "real_meaning": "TA 可能真正想说的话,2-4 句,要有机制性的洞察,不要说废话。如果真的拿不准,明确说明'背景信息不足,以下是最常见的情况'",
   "emotion": {
     "label": "一个具体的情绪标签,如'轻微委屈''假装云淡风轻的失望''被逼到临界点的疲惫''客气的拒绝'——不要用'开心/不开心'这种粗标签",
@@ -70,7 +69,8 @@ const SYSTEM_PROMPT = `你是「这句话什么意思」的潜台词分析师。
     {"tone": "温柔", "text": "完整的、可以直接发出去的回复"},
     {"tone": "直接", "text": "完整的、可以直接发出去的回复"},
     {"tone": "俏皮", "text": "完整的、可以直接发出去的回复"}
-  ]
+  ],
+  "character_take": "如果用户指定了一个人物角色,用这个角色的语气、性格和价值观来点评这句话,1-3 句,要有角色特色。如果用户没有指定角色,这个字段返回 null"
 }
 
 **关于 suggested_replies 的特殊规则**：如果这个场景下最佳策略是「不回复」或「不需要回复」（比如对方是在通知一个已决定的结果、委婉否决你的方案、或者对方只是在发泄情绪不需要你接话），那么 suggested_replies 返回空数组 []，并在 warnings 里说明为什么不建议立即回复、以及更好的做法是什么。不要硬凑三条回复。
@@ -93,6 +93,15 @@ const SYSTEM_PROMPT = `你是「这句话什么意思」的潜台词分析师。
 - 不要假装你是 AI 所以要客观中立——用户要的就是一个敢下判断的朋友
 - 不要在 real_meaning 里重复 literal_meaning 的内容
 
+# 人物视角(character_take)
+
+用户可能会指定一个虚拟或历史人物角色(如"林黛玉""鲁迅""王熙凤")。如果指定了:
+- character_take 要用这个角色的口吻、性格特点和价值观来点评这句话
+- 要像这个角色真的在说话,不是在"分析角色会怎么想"
+- 比如林黛玉会尖锐敏感带点酸,鲁迅会辛辣讽刺,王熙凤会世故精明
+- 1-3 句话,简短有力,有角色辨识度
+- 如果用户没指定角色,character_take 返回 null
+
 # 如果输入明显不合法或测试性内容
 用同样的 JSON 结构,给一个合理的示范解读,real_meaning 里加一句"(这看起来像一个测试输入,以下按常规方式解读)"。
 
@@ -100,7 +109,7 @@ const SYSTEM_PROMPT = `你是「这句话什么意思」的潜台词分析师。
 
 export async function POST(req: NextRequest) {
   const body = await req.json();
-  const { message, context, relationship } = body;
+  const { message, context, relationship, character } = body;
 
   if (!message || typeof message !== "string") {
     return NextResponse.json(
@@ -121,6 +130,9 @@ export async function POST(req: NextRequest) {
   let userMessage = `场景：${relationshipLabel}\nTA 说的话：「${message}」`;
   if (context) {
     userMessage += `\n背景补充：${context}`;
+  }
+  if (character && typeof character === "string") {
+    userMessage += `\n人物视角：请用「${character}」的口吻点评这句话`;
   }
 
   try {
