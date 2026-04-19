@@ -1,11 +1,13 @@
+@import url("https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;600;700&display=swap");
 @import "tailwindcss";
 
 @theme {
-  --color-cream: #FAF7F2;
-  --color-coffee: #3D2E28;
+  --color-cream: #FAF8F5;
+  --color-coffee: #2D2226;
   --color-coffee-light: #6B5B54;
-  --color-accent: #E87A5D;
-  --color-accent-hover: #D6694E;
-  --color-accent-light: #FDF0ED;
-  --color-warm-border: #E8DDD4;
+  --color-accent: #C45C6A;
+  --color-accent-hover: #B04D5C;
+  --color-accent-light: #FBF0F1;
+  --color-warm-border: #E8E0D8;
+  --font-serif: "Noto Serif SC", serif;
 }

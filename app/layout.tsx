@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "这句话什么意思",
-  description: "AI 潜台词分析工具 —— 帮你读懂话外之音",
+  description: "借一双眼睛，听懂那些没说出口的话",
 };
 
 export default function RootLayout({

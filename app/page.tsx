@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { PERSONAS, type Persona } from "@/app/lib/personas";
 
 const RELATIONSHIPS = [
   { label: "亲密关系", value: "romantic" },
@@ -21,6 +22,8 @@ interface AnalysisResult {
   replies: { style: string; text: string }[];
 }
 
+/* ---- 持久化 hooks ---- */
+
 function useSessionState<T>(key: string, fallback: T): [T, (v: T) => void] {
   const [value, setValue] = useState<T>(fallback);
   const [hydrated, setHydrated] = useState(false);
@@ -36,9 +39,7 @@ function useSessionState<T>(key: string, fallback: T): [T, (v: T) => void] {
   const set = useCallback(
     (v: T) => {
       setValue(v);
-      try {
-        sessionStorage.setItem(key, JSON.stringify(v));
-      } catch {}
+      try { sessionStorage.setItem(key, JSON.stringify(v)); } catch {}
     },
     [key],
   );
@@ -46,14 +47,49 @@ function useSessionState<T>(key: string, fallback: T): [T, (v: T) => void] {
   return [hydrated ? value : fallback, set];
 }
 
+function useLocalState<T>(key: string, fallback: T): [T, (v: T) => void] {
+  const [value, setValue] = useState<T>(fallback);
+  const [hydrated, setHydrated] = useState(false);
+
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem(key);
+      if (stored !== null) setValue(JSON.parse(stored));
+    } catch {}
+    setHydrated(true);
+  }, [key]);
+
+  const set = useCallback(
+    (v: T) => {
+      setValue(v);
+      try { localStorage.setItem(key, JSON.stringify(v)); } catch {}
+    },
+    [key],
+  );
+
+  return [hydrated ? value : fallback, set];
+}
+
+/* ---- 主组件 ---- */
+
 export default function Home() {
+  const [personaId, setPersonaId] = useLocalState("persona", "daiyu");
+  const [showPersonaPicker, setShowPersonaPicker] = useState(false);
   const [relationship, setRelationship] = useSessionState<Relationship>("rel", "romantic");
   const [message, setMessage] = useSessionState("msg", "");
   const [context, setContext] = useSessionState("ctx", "");
   const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [result, setResult] = useState<AnalysisResult | null>(null);
 
+  const persona = PERSONAS.find((p) => p.id === personaId) || PERSONAS[0];
   const canSubmit = message.trim().length > 0 && status !== "loading";
+
+  function handlePickPersona(p: Persona) {
+    setPersonaId(p.id);
+    setShowPersonaPicker(false);
+    setResult(null);
+    setStatus("idle");
+  }
 
   function handleTabSwitch(value: Relationship) {
     setRelationship(value);
@@ -75,6 +111,7 @@ export default function Home() {
           message: message.trim(),
           context: context.trim() || undefined,
           relationship,
+          persona: persona.id,
         }),
       });
       if (!res.ok) throw new Error();
@@ -87,19 +124,71 @@ export default function Home() {
   }
 
   return (
-    <main className="mx-auto max-w-[600px] px-5 py-14 pb-28">
+    <main className="mx-auto max-w-[600px] px-5 py-16 pb-28">
       {/* 顶部 */}
-      <header className="mb-12 text-center">
-        <h1 className="text-4xl font-bold tracking-wide sm:text-5xl">
+      <header className="mb-14 text-center">
+        <h1 className="font-serif text-4xl font-bold sm:text-5xl">
           这句话什么意思
         </h1>
-        <p className="mt-3 text-base text-coffee-light">
-          林黛玉替你听这句话
+        <p className="mt-4 text-base text-coffee-light">
+          {persona.name}替你听这句话
         </p>
         <p className="mt-1 text-xs text-coffee-light/50">
-          她看得穿所有没说出口的委屈
+          {persona.tagline}
         </p>
+        <button
+          onClick={() => setShowPersonaPicker(!showPersonaPicker)}
+          className="mt-4 inline-flex items-center gap-1 rounded-full border border-warm-border px-4 py-1.5 text-xs text-coffee-light transition-colors hover:border-coffee-light/40 hover:text-coffee"
+        >
+          换一个人陪你
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={`transition-transform ${showPersonaPicker ? "rotate-180" : ""}`}
+          >
+            <polyline points="6 9 12 15 18 9" />
+          </svg>
+        </button>
       </header>
+
+      {/* 人格选择面板 */}
+      {showPersonaPicker && (
+        <div className="mb-10 grid grid-cols-2 gap-3 sm:grid-cols-3">
+          {PERSONAS.map((p) => (
+            <button
+              key={p.id}
+              onClick={() => handlePickPersona(p)}
+              className={`rounded-2xl p-4 text-left transition-all ${
+                persona.id === p.id
+                  ? "bg-white shadow-sm"
+                  : "bg-white/60 hover:bg-white hover:shadow-sm"
+              }`}
+              style={
+                persona.id === p.id
+                  ? { boxShadow: `0 0 0 2px ${p.color}` }
+                  : undefined
+              }
+            >
+              <span
+                className="text-sm font-semibold"
+                style={{ color: p.color }}
+              >
+                {p.name}
+              </span>
+              <p className="mt-1 text-[11px] leading-snug text-coffee-light/60">
+                {p.tagline}
+              </p>
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* 关系选择 */}
       <div className="mb-8 flex flex-wrap justify-center gap-2.5">
@@ -109,9 +198,14 @@ export default function Home() {
             onClick={() => handleTabSwitch(r.value)}
             className={`rounded-full px-5 py-2 text-sm font-medium transition-all ${
               relationship === r.value
-                ? "bg-accent text-white shadow-sm"
-                : "border border-warm-border text-coffee-light hover:border-accent/40 hover:text-coffee"
+                ? "text-white shadow-sm"
+                : "border border-warm-border text-coffee-light hover:text-coffee"
             }`}
+            style={
+              relationship === r.value
+                ? { backgroundColor: persona.color }
+                : undefined
+            }
           >
             {r.label}
           </button>
@@ -127,7 +221,10 @@ export default function Home() {
             onChange={(e) => setMessage(e.target.value)}
             placeholder="比如：随便吧，你开心就好"
             rows={4}
-            className="w-full resize-none rounded-2xl border border-warm-border bg-white px-4 py-3.5 text-base leading-relaxed placeholder:text-coffee-light/40 focus:border-accent focus:ring-1 focus:ring-accent/20 focus:outline-none transition-colors"
+            className="w-full resize-none rounded-2xl border border-warm-border bg-white px-4 py-3.5 text-base leading-relaxed placeholder:text-coffee-light/40 focus:outline-none transition-colors"
+            style={{ borderColor: undefined }}
+            onFocus={(e) => (e.target.style.borderColor = persona.color)}
+            onBlur={(e) => (e.target.style.borderColor = "")}
           />
         </div>
         <div>
@@ -139,7 +236,9 @@ export default function Home() {
             onChange={(e) => setContext(e.target.value)}
             placeholder="你们的关系、最近发生的事、TA 当时的状态…"
             rows={3}
-            className="w-full resize-none rounded-2xl border border-warm-border bg-white px-4 py-3.5 text-base leading-relaxed placeholder:text-coffee-light/40 focus:border-accent focus:ring-1 focus:ring-accent/20 focus:outline-none transition-colors"
+            className="w-full resize-none rounded-2xl border border-warm-border bg-white px-4 py-3.5 text-base leading-relaxed placeholder:text-coffee-light/40 focus:outline-none transition-colors"
+            onFocus={(e) => (e.target.style.borderColor = persona.color)}
+            onBlur={(e) => (e.target.style.borderColor = "")}
           />
         </div>
       </div>
@@ -148,64 +247,88 @@ export default function Home() {
       <button
         onClick={handleSubmit}
         disabled={!canSubmit}
-        className="mt-7 w-full rounded-2xl bg-accent py-4 text-base font-semibold text-white shadow-sm transition-all hover:bg-accent-hover hover:shadow-md active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-coffee-light/20 disabled:text-coffee-light/40 disabled:shadow-none"
+        className="mt-7 w-full rounded-2xl py-4 text-base font-semibold text-white shadow-sm transition-all hover:shadow-md active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-30 disabled:shadow-none"
+        style={{ backgroundColor: canSubmit ? persona.color : undefined }}
       >
-        {status === "loading" ? "黛玉正在听…" : "让黛玉听听这句话"}
+        {status === "loading"
+          ? `${persona.name}正在听…`
+          : `让${persona.name}听听这句话`}
       </button>
 
       {/* 错误提示 */}
       {status === "error" && (
-        <div className="mt-8 rounded-2xl bg-accent-light px-5 py-4 text-center text-sm text-accent">
-          黛玉今日身子不适，再试一次？
+        <div
+          className="mt-8 rounded-2xl px-5 py-4 text-center text-sm"
+          style={{ backgroundColor: persona.lightColor, color: persona.color }}
+        >
+          {persona.name}今天有点累，再试一次？
         </div>
       )}
 
       {/* 结果区 */}
       {result && status === "success" && (
-        <div className="mt-10">
+        <div className="mt-12">
           {/* 分割线 */}
-          <div className="mb-8 flex items-center gap-3">
+          <div className="mb-10 flex items-center gap-3">
             <div className="h-px flex-1 bg-warm-border" />
-            <span className="text-xs text-coffee-light/50">黛玉的话</span>
+            <span className="font-serif text-xs text-coffee-light/50">
+              {persona.name}的话
+            </span>
             <div className="h-px flex-1 bg-warm-border" />
           </div>
 
-          <div className="space-y-6">
-            {/* 真意 — 核心卡片 */}
-            <div className="overflow-hidden rounded-2xl bg-white shadow-md">
+          <div className="space-y-8">
+            {/* 真意 — 核心卡片，视觉等级最高 */}
+            <div className="overflow-hidden rounded-2xl bg-white">
               <div className="flex">
-                <div className="w-1.5 shrink-0 bg-accent" />
-                <div className="px-6 py-5">
-                  <span className="inline-block rounded-full bg-accent-light px-3 py-0.5 text-xs font-medium text-accent">
-                    黛玉看透的真意
+                <div
+                  className="w-1.5 shrink-0"
+                  style={{ backgroundColor: persona.color }}
+                />
+                <div className="px-7 py-7">
+                  <span
+                    className="inline-block rounded-full px-3 py-0.5 text-xs font-medium"
+                    style={{
+                      backgroundColor: persona.lightColor,
+                      color: persona.color,
+                    }}
+                  >
+                    {persona.name}看透的真意
                   </span>
-                  <p className="mt-3 text-lg font-bold leading-relaxed">
+                  <p className="mt-4 font-serif text-xl font-bold leading-relaxed sm:text-2xl">
                     {result.true_meaning}
                   </p>
                 </div>
               </div>
             </div>
 
-            {/* 情绪 + 警告 横向 */}
+            {/* 情绪 + 警告 */}
             <div className="grid gap-4 sm:grid-cols-2">
-              {/* 情绪 */}
-              <div className="rounded-2xl bg-white p-5 shadow-sm">
+              <div className="rounded-2xl bg-white/80 p-5">
                 <div className="mb-4 flex items-center justify-between">
-                  <span className="text-sm font-medium">情绪感知</span>
-                  <span className="rounded-full bg-accent-light px-3 py-0.5 text-xs font-medium text-accent">
+                  <span className="text-sm font-medium text-coffee-light">情绪感知</span>
+                  <span
+                    className="rounded-full px-3 py-0.5 text-xs font-medium"
+                    style={{
+                      backgroundColor: persona.lightColor,
+                      color: persona.color,
+                    }}
+                  >
                     {result.emotion}
                   </span>
                 </div>
-                <TemperatureBar ratio={result.emotion_intensity} />
+                <TemperatureBar
+                  ratio={result.emotion_intensity}
+                  color={persona.color}
+                />
               </div>
 
-              {/* 警告 */}
               {result.warnings.length > 0 && (
                 <div className="flex flex-col gap-2.5">
                   {result.warnings.map((w, i) => (
                     <div
                       key={i}
-                      className="flex flex-1 overflow-hidden rounded-2xl bg-[#FFF8EE] shadow-sm"
+                      className="flex flex-1 overflow-hidden rounded-2xl bg-[#FFF8EE]"
                     >
                       <div className="w-1 shrink-0 bg-[#F0C36D]" />
                       <div className="px-4 py-3 text-sm leading-relaxed">
@@ -218,14 +341,23 @@ export default function Home() {
               )}
             </div>
 
-            {/* 不需要回复的引导 */}
+            {/* 不需要回复 */}
             {!result.need_reply && result.no_reply_guidance && (
-              <div className="overflow-hidden rounded-2xl bg-white shadow-sm">
+              <div className="overflow-hidden rounded-2xl bg-white/80">
                 <div className="flex">
-                  <div className="w-1.5 shrink-0 bg-[#8B5CF6]" />
+                  <div
+                    className="w-1.5 shrink-0 opacity-60"
+                    style={{ backgroundColor: persona.color }}
+                  />
                   <div className="px-6 py-5">
-                    <span className="inline-block rounded-full bg-[#F3EEFF] px-3 py-0.5 text-xs font-medium text-[#8B5CF6]">
-                      黛玉觉得不必回
+                    <span
+                      className="inline-block rounded-full px-3 py-0.5 text-xs font-medium"
+                      style={{
+                        backgroundColor: persona.lightColor,
+                        color: persona.color,
+                      }}
+                    >
+                      {persona.name}觉得不必回
                     </span>
                     <p className="mt-3 text-base leading-relaxed italic text-coffee-light">
                       &ldquo;{result.no_reply_guidance}&rdquo;
@@ -238,10 +370,18 @@ export default function Home() {
             {/* 建议回复 */}
             {result.replies.length > 0 && (
               <div>
-                <h3 className="mb-3 text-sm font-medium">黛玉教你这样回</h3>
+                <h3 className="mb-3 text-sm font-medium text-coffee-light">
+                  {persona.name}教你这样回
+                </h3>
                 <div className="grid gap-3 sm:grid-cols-3">
                   {result.replies.map((reply, i) => (
-                    <ReplyCard key={i} style={reply.style} text={reply.text} />
+                    <ReplyCard
+                      key={i}
+                      style={reply.style}
+                      text={reply.text}
+                      color={persona.color}
+                      lightColor={persona.lightColor}
+                    />
                   ))}
                 </div>
               </div>
@@ -255,14 +395,14 @@ export default function Home() {
 
 /* ---------- 子组件 ---------- */
 
-function TemperatureBar({ ratio }: { ratio: number }) {
+function TemperatureBar({ ratio, color }: { ratio: number; color: string }) {
   const clamped = Math.max(0, Math.min(100, ratio));
   return (
     <div>
-      <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-gradient-to-r from-[#5B8DEF] via-[#E8DDD4] to-[#E87A5D]">
+      <div className="relative h-2 w-full overflow-hidden rounded-full bg-gradient-to-r from-[#5B8DEF] via-[#E8DDD4] to-[#E87A5D]">
         <div
-          className="absolute top-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-accent shadow-md"
-          style={{ left: `${clamped}%` }}
+          className="absolute top-1/2 h-4.5 w-4.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-md"
+          style={{ left: `${clamped}%`, backgroundColor: color }}
         />
       </div>
       <div className="mt-1.5 flex justify-between text-[10px] text-coffee-light/40">
@@ -273,7 +413,17 @@ function TemperatureBar({ ratio }: { ratio: number }) {
   );
 }
 
-function ReplyCard({ style, text }: { style: string; text: string }) {
+function ReplyCard({
+  style,
+  text,
+  color,
+  lightColor,
+}: {
+  style: string;
+  text: string;
+  color: string;
+  lightColor: string;
+}) {
   const [copied, setCopied] = useState(false);
 
   function handleCopy() {
@@ -284,18 +434,22 @@ function ReplyCard({ style, text }: { style: string; text: string }) {
   }
 
   return (
-    <div className="group relative rounded-2xl bg-white p-4 shadow-sm transition-shadow hover:shadow-md">
-      <span className="inline-block rounded-full bg-accent-light px-2.5 py-0.5 text-xs font-medium text-accent">
+    <div className="group relative rounded-2xl bg-white/80 p-4 transition-shadow hover:shadow-sm">
+      <span
+        className="inline-block rounded-full px-2.5 py-0.5 text-xs font-medium"
+        style={{ backgroundColor: lightColor, color }}
+      >
         {style}
       </span>
       <p className="mt-2 pr-6 text-sm leading-relaxed">{text}</p>
       <button
         onClick={handleCopy}
-        className="absolute right-3 top-3 rounded-md p-1 text-coffee-light/30 transition-colors hover:bg-accent-light hover:text-accent"
+        className="absolute right-3 top-3 rounded-md p-1 text-coffee-light/30 transition-colors hover:text-coffee-light"
+        style={copied ? { color } : undefined}
         aria-label="复制"
       >
         {copied ? (
-          <span className="text-xs font-medium text-accent">✓</span>
+          <span className="text-xs font-medium">✓</span>
         ) : (
           <svg
             xmlns="http://www.w3.org/2000/svg"
