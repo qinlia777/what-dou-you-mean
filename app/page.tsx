@@ -12,15 +12,13 @@ const RELATIONSHIPS = [
 type Relationship = (typeof RELATIONSHIPS)[number]["value"];
 
 interface AnalysisResult {
-  real_meaning: string;
-  emotion: {
-    label: string;
-    positive_ratio: number;
-    temperature: string;
-  };
+  true_meaning: string;
+  emotion: string;
+  emotion_intensity: number;
   warnings: string[];
-  suggested_replies: { tone: string; text: string }[];
-  character_take: string | null;
+  need_reply: boolean;
+  no_reply_guidance: string;
+  replies: { style: string; text: string }[];
 }
 
 function useSessionState<T>(key: string, fallback: T): [T, (v: T) => void] {
@@ -52,7 +50,6 @@ export default function Home() {
   const [relationship, setRelationship] = useSessionState<Relationship>("rel", "romantic");
   const [message, setMessage] = useSessionState("msg", "");
   const [context, setContext] = useSessionState("ctx", "");
-  const [character, setCharacter] = useSessionState("char", "");
   const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [result, setResult] = useState<AnalysisResult | null>(null);
 
@@ -78,7 +75,6 @@ export default function Home() {
           message: message.trim(),
           context: context.trim() || undefined,
           relationship,
-          character: character.trim() || undefined,
         }),
       });
       if (!res.ok) throw new Error();
@@ -97,8 +93,11 @@ export default function Home() {
         <h1 className="text-4xl font-bold tracking-wide sm:text-5xl">
           这句话什么意思
         </h1>
-        <p className="mt-4 text-sm tracking-wide text-coffee-light">
-          TA 说的话，背后可能是另一个意思
+        <p className="mt-3 text-base text-coffee-light">
+          林黛玉替你听这句话
+        </p>
+        <p className="mt-1 text-xs text-coffee-light/50">
+          她看得穿所有没说出口的委屈
         </p>
       </header>
 
@@ -143,18 +142,6 @@ export default function Home() {
             className="w-full resize-none rounded-2xl border border-warm-border bg-white px-4 py-3.5 text-base leading-relaxed placeholder:text-coffee-light/40 focus:border-accent focus:ring-1 focus:ring-accent/20 focus:outline-none transition-colors"
           />
         </div>
-        {/* 人物视角 */}
-        <div>
-          <label className="mb-2 block text-sm font-medium">
-            请 TA 来点评<span className="ml-1 font-normal text-coffee-light/60">（可选，输入一个角色名）</span>
-          </label>
-          <input
-            value={character}
-            onChange={(e) => setCharacter(e.target.value)}
-            placeholder="比如：林黛玉、鲁迅、王熙凤…"
-            className="w-full rounded-2xl border border-warm-border bg-white px-4 py-3 text-base placeholder:text-coffee-light/40 focus:border-accent focus:ring-1 focus:ring-accent/20 focus:outline-none transition-colors"
-          />
-        </div>
       </div>
 
       {/* 按钮 */}
@@ -163,13 +150,13 @@ export default function Home() {
         disabled={!canSubmit}
         className="mt-7 w-full rounded-2xl bg-accent py-4 text-base font-semibold text-white shadow-sm transition-all hover:bg-accent-hover hover:shadow-md active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-coffee-light/20 disabled:text-coffee-light/40 disabled:shadow-none"
       >
-        {status === "loading" ? "AI 正在读心…" : "翻译这句话"}
+        {status === "loading" ? "黛玉正在听…" : "让黛玉听听这句话"}
       </button>
 
       {/* 错误提示 */}
       {status === "error" && (
         <div className="mt-8 rounded-2xl bg-accent-light px-5 py-4 text-center text-sm text-accent">
-          AI 有点累了，再试一次？
+          黛玉今日身子不适，再试一次？
         </div>
       )}
 
@@ -179,37 +166,37 @@ export default function Home() {
           {/* 分割线 */}
           <div className="mb-8 flex items-center gap-3">
             <div className="h-px flex-1 bg-warm-border" />
-            <span className="text-xs text-coffee-light/50">分析报告</span>
+            <span className="text-xs text-coffee-light/50">黛玉的话</span>
             <div className="h-px flex-1 bg-warm-border" />
           </div>
 
           <div className="space-y-6">
-            {/* 真实意思 — 核心卡片 */}
+            {/* 真意 — 核心卡片 */}
             <div className="overflow-hidden rounded-2xl bg-white shadow-md">
               <div className="flex">
                 <div className="w-1.5 shrink-0 bg-accent" />
                 <div className="px-6 py-5">
                   <span className="inline-block rounded-full bg-accent-light px-3 py-0.5 text-xs font-medium text-accent">
-                    可能的真意
+                    黛玉看透的真意
                   </span>
                   <p className="mt-3 text-lg font-bold leading-relaxed">
-                    {result.real_meaning}
+                    {result.true_meaning}
                   </p>
                 </div>
               </div>
             </div>
 
-            {/* 情绪 + 警告 横向排列 */}
+            {/* 情绪 + 警告 横向 */}
             <div className="grid gap-4 sm:grid-cols-2">
               {/* 情绪 */}
               <div className="rounded-2xl bg-white p-5 shadow-sm">
                 <div className="mb-4 flex items-center justify-between">
                   <span className="text-sm font-medium">情绪感知</span>
                   <span className="rounded-full bg-accent-light px-3 py-0.5 text-xs font-medium text-accent">
-                    {result.emotion.label}
+                    {result.emotion}
                   </span>
                 </div>
-                <TemperatureBar ratio={result.emotion.positive_ratio} />
+                <TemperatureBar ratio={result.emotion_intensity} />
               </div>
 
               {/* 警告 */}
@@ -231,17 +218,17 @@ export default function Home() {
               )}
             </div>
 
-            {/* 人物点评 */}
-            {result.character_take && (
+            {/* 不需要回复的引导 */}
+            {!result.need_reply && result.no_reply_guidance && (
               <div className="overflow-hidden rounded-2xl bg-white shadow-sm">
                 <div className="flex">
                   <div className="w-1.5 shrink-0 bg-[#8B5CF6]" />
                   <div className="px-6 py-5">
                     <span className="inline-block rounded-full bg-[#F3EEFF] px-3 py-0.5 text-xs font-medium text-[#8B5CF6]">
-                      {character ? `${character}的看法` : "角色点评"}
+                      黛玉觉得不必回
                     </span>
-                    <p className="mt-3 text-base leading-relaxed italic">
-                      &ldquo;{result.character_take}&rdquo;
+                    <p className="mt-3 text-base leading-relaxed italic text-coffee-light">
+                      &ldquo;{result.no_reply_guidance}&rdquo;
                     </p>
                   </div>
                 </div>
@@ -249,12 +236,12 @@ export default function Home() {
             )}
 
             {/* 建议回复 */}
-            {result.suggested_replies.length > 0 && (
+            {result.replies.length > 0 && (
               <div>
-                <h3 className="mb-3 text-sm font-medium">可以这样回</h3>
+                <h3 className="mb-3 text-sm font-medium">黛玉教你这样回</h3>
                 <div className="grid gap-3 sm:grid-cols-3">
-                  {result.suggested_replies.map((reply, i) => (
-                    <ReplyCard key={i} tone={reply.tone} text={reply.text} />
+                  {result.replies.map((reply, i) => (
+                    <ReplyCard key={i} style={reply.style} text={reply.text} />
                   ))}
                 </div>
               </div>
@@ -286,7 +273,7 @@ function TemperatureBar({ ratio }: { ratio: number }) {
   );
 }
 
-function ReplyCard({ tone, text }: { tone: string; text: string }) {
+function ReplyCard({ style, text }: { style: string; text: string }) {
   const [copied, setCopied] = useState(false);
 
   function handleCopy() {
@@ -299,7 +286,7 @@ function ReplyCard({ tone, text }: { tone: string; text: string }) {
   return (
     <div className="group relative rounded-2xl bg-white p-4 shadow-sm transition-shadow hover:shadow-md">
       <span className="inline-block rounded-full bg-accent-light px-2.5 py-0.5 text-xs font-medium text-accent">
-        {tone}
+        {style}
       </span>
       <p className="mt-2 pr-6 text-sm leading-relaxed">{text}</p>
       <button
