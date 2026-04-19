@@ -1,1 +1,11 @@
 @import "tailwindcss";
+
+@theme {
+  --color-cream: #FAF7F2;
+  --color-coffee: #3D2E28;
+  --color-coffee-light: #6B5B54;
+  --color-accent: #E87A5D;
+  --color-accent-hover: #D6694E;
+  --color-accent-light: #FDF0ED;
+  --color-warm-border: #E8DDD4;
+}
