@@ -3,19 +3,17 @@
 import { useState, useEffect, useCallback } from "react";
 import { PERSONAS, type Persona } from "@/app/lib/personas";
 
-const RELATIONSHIPS = [
-  { label: "亲密关系", value: "romantic" },
-  { label: "职场", value: "work" },
-  { label: "家庭", value: "family" },
-  { label: "朋友", value: "friend" },
-] as const;
-
-type Relationship = (typeof RELATIONSHIPS)[number]["value"];
+interface SignatureBlock {
+  key: string;
+  title: string;
+  content: string;
+}
 
 interface AnalysisResult {
   true_meaning: string;
   emotion: string;
   emotion_intensity: number;
+  signature_block: SignatureBlock;
   warnings: string[];
   need_reply: boolean;
   no_reply_guidance: string;
@@ -75,7 +73,6 @@ function useLocalState<T>(key: string, fallback: T): [T, (v: T) => void] {
 export default function Home() {
   const [personaId, setPersonaId] = useLocalState("persona", "daiyu");
   const [showPersonaPicker, setShowPersonaPicker] = useState(false);
-  const [relationship, setRelationship] = useSessionState<Relationship>("rel", "romantic");
   const [message, setMessage] = useSessionState("msg", "");
   const [context, setContext] = useSessionState("ctx", "");
   const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
@@ -91,14 +88,6 @@ export default function Home() {
     setStatus("idle");
   }
 
-  function handleTabSwitch(value: Relationship) {
-    setRelationship(value);
-    setMessage("");
-    setContext("");
-    setResult(null);
-    setStatus("idle");
-  }
-
   async function handleSubmit() {
     if (!canSubmit) return;
     setStatus("loading");
@@ -110,7 +99,6 @@ export default function Home() {
         body: JSON.stringify({
           message: message.trim(),
           context: context.trim() || undefined,
-          relationship,
           persona: persona.id,
         }),
       });
@@ -190,28 +178,6 @@ export default function Home() {
         </div>
       )}
 
-      {/* 关系选择 */}
-      <div className="mb-8 flex flex-wrap justify-center gap-2.5">
-        {RELATIONSHIPS.map((r) => (
-          <button
-            key={r.value}
-            onClick={() => handleTabSwitch(r.value)}
-            className={`rounded-full px-5 py-2 text-sm font-medium transition-all ${
-              relationship === r.value
-                ? "text-white shadow-sm"
-                : "border border-warm-border text-coffee-light hover:text-coffee"
-            }`}
-            style={
-              relationship === r.value
-                ? { backgroundColor: persona.color }
-                : undefined
-            }
-          >
-            {r.label}
-          </button>
-        ))}
-      </div>
-
       {/* 输入区 */}
       <div className="space-y-5">
         <div>
@@ -222,7 +188,6 @@ export default function Home() {
             placeholder="比如：随便吧，你开心就好"
             rows={4}
             className="w-full resize-none rounded-2xl border border-warm-border bg-white px-4 py-3.5 text-base leading-relaxed placeholder:text-coffee-light/40 focus:outline-none transition-colors"
-            style={{ borderColor: undefined }}
             onFocus={(e) => (e.target.style.borderColor = persona.color)}
             onBlur={(e) => (e.target.style.borderColor = "")}
           />
@@ -278,7 +243,7 @@ export default function Home() {
           </div>
 
           <div className="space-y-8">
-            {/* 真意 — 核心卡片，视觉等级最高 */}
+            {/* 真意 — 核心卡片 */}
             <div className="overflow-hidden rounded-2xl bg-white">
               <div className="flex">
                 <div
@@ -301,6 +266,27 @@ export default function Home() {
                 </div>
               </div>
             </div>
+
+            {/* signature_block — 人格招牌 */}
+            {result.signature_block && (
+              <div
+                className="rounded-2xl px-6 py-5"
+                style={{
+                  borderLeft: `3px solid ${persona.color}`,
+                  backgroundColor: `${persona.color}0D`,
+                }}
+              >
+                <h3
+                  className="text-sm font-semibold tracking-wide"
+                  style={{ color: persona.color }}
+                >
+                  {result.signature_block.title}
+                </h3>
+                <p className="mt-2 text-[15px] leading-relaxed text-coffee">
+                  {result.signature_block.content}
+                </p>
+              </div>
+            )}
 
             {/* 情绪 + 警告 */}
             <div className="grid gap-4 sm:grid-cols-2">
