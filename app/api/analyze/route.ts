@@ -99,16 +99,24 @@ export async function POST(req: NextRequest) {
     userMessage += `\n背景补充：${context}`;
   }
 
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const { text } = await generateText({
+        model: anthropic(modelName),
+        system: buildSystemPrompt(personaPrompt),
+        prompt: userMessage,
+      });
+      const cleaned = text.replace(/^```(?:json)?\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
+      const parsed = JSON.parse(cleaned);
+      return NextResponse.json(parsed);
+    } catch (err) {
+      lastErr = err;
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+    }
+  }
   try {
-    const { text } = await generateText({
-      model: anthropic(modelName),
-      system: buildSystemPrompt(personaPrompt),
-      prompt: userMessage,
-    });
-
-    const cleaned = text.replace(/^```(?:json)?\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
-    const parsed = JSON.parse(cleaned);
-    return NextResponse.json(parsed);
+    throw lastErr;
   } catch (err: unknown) {
     const e = err as Record<string, unknown>;
     console.error("API call failed:", {

@@ -138,25 +138,33 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "请输入名人名字" }, { status: 400 });
   }
 
-  try {
-    const { text } = await generateText({
-      model: anthropic(modelName),
-      system: META_PROMPT,
-      prompt: `请为「${name.trim()}」生成人格配置。`,
-    });
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const { text } = await generateText({
+        model: anthropic(modelName),
+        system: META_PROMPT,
+        prompt: `请为「${name.trim()}」生成人格配置。`,
+      });
 
-    const cleaned = text.replace(/^```(?:json)?\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
-    const parsed = JSON.parse(cleaned);
+      const cleaned = text.replace(/^```(?:json)?\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
+      const parsed = JSON.parse(cleaned);
 
-    // Validate required fields
-    const required = ["name", "tagline", "color", "lightColor", "emoji", "prompt"];
-    for (const field of required) {
-      if (!parsed[field]) {
-        return NextResponse.json({ error: `生成结果缺少 ${field} 字段` }, { status: 500 });
+      const required = ["name", "tagline", "color", "lightColor", "emoji", "prompt"];
+      for (const field of required) {
+        if (!parsed[field]) {
+          return NextResponse.json({ error: `生成结果缺少 ${field} 字段` }, { status: 500 });
+        }
       }
-    }
 
-    return NextResponse.json({ success: true, persona: parsed });
+      return NextResponse.json({ success: true, persona: parsed });
+    } catch (err) {
+      lastErr = err;
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+    }
+  }
+  try {
+    throw lastErr;
   } catch (err: unknown) {
     const e = err as Record<string, unknown>;
     console.error("Generate persona failed:", e.message);
