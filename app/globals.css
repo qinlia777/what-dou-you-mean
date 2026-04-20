@@ -10,4 +10,23 @@
   --color-accent-light: #FBF0F1;
   --color-warm-border: #E8E0D8;
   --font-serif: "Noto Serif SC", serif;
+  --animate-fade-in: fadeIn 0.35s ease;
+  --animate-fade-in-slow: fadeIn 0.5s ease;
+  --animate-pulse-soft: pulseSoft 2s ease-in-out infinite;
+  --animate-bounce-dot: bounceDot 1.2s ease-in-out infinite;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes pulseSoft {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.15); opacity: 0.85; }
+}
+
+@keyframes bounceDot {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
 }

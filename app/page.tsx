@@ -1,11 +1,17 @@
 "use client";
 
-import { useState, useEffect, useCallback, Suspense } from "react";
+import { useState, useEffect, useCallback, useRef, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { PERSONAS, type Persona } from "@/app/lib/personas";
 import type { AnalysisResult } from "@/app/lib/types";
 import ScreenshotFlow from "@/app/components/ScreenshotFlow";
 import ResultView from "@/app/components/ResultView";
+
+const EXAMPLE_SENTENCES = [
+  "随便吧,你开心就好",
+  "我没生气,真的",
+  "以后再说吧",
+];
 
 /* ---- Persistent state hooks ---- */
 
@@ -121,6 +127,22 @@ function HomeContent() {
   const allPersonas = [...PERSONAS, ...customPersonas];
   const persona = findPersonaById(personaId, customPersonas) || PERSONAS[0];
   const canSubmit = message.trim().length > 0 && status !== "loading";
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  function pickExample(sentence: string) {
+    if (mode === "screenshot") {
+      setPendingMode("text");
+      return;
+    }
+    setMessage(sentence);
+    setMode("text");
+    setResult(null);
+    setStatus("idle");
+    setTimeout(() => {
+      textareaRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      textareaRef.current?.focus();
+    }, 50);
+  }
 
   function handlePickPersona(p: Persona) {
     setPersonaId(p.id);
@@ -230,15 +252,17 @@ function HomeContent() {
     <main className="mx-auto max-w-[600px] px-5 py-16 pb-28">
       {/* Header */}
       <header className="mb-10 text-center">
-        <h1 className="font-serif text-4xl font-bold sm:text-5xl">
+        <p className="text-xs font-medium tracking-[0.2em] text-coffee-light/50">
           这句话什么意思
-        </h1>
-        <p className="mt-4 text-base text-coffee-light">
-          {persona.emoji && <span className="mr-1">{persona.emoji}</span>}
-          {persona.name}替你听这句话
         </p>
-        <p className="mt-1 text-xs text-coffee-light/50">
-          {persona.tagline}
+        <h1 className="mt-4 font-serif text-[28px] font-bold leading-[1.35] sm:text-[34px]">
+          「随便」「还好」「没事」<br />
+          <span style={{ color: persona.color }}>TA 真的是这个意思吗?</span>
+        </h1>
+        <p className="mt-5 text-sm text-coffee-light">
+          {persona.emoji && <span className="mr-1">{persona.emoji}</span>}
+          让<span className="font-semibold" style={{ color: persona.color }}>{persona.name}</span>替你听一遍。
+          <span className="ml-1 text-coffee-light/50">{persona.tagline}。</span>
         </p>
         <button
           onClick={() => setShowPersonaPicker(!showPersonaPicker)}
@@ -366,18 +390,18 @@ function HomeContent() {
 
         <button
           onClick={() => switchMode("text")}
-          className={`flex w-full items-center gap-4 rounded-2xl border-2 px-5 py-4 text-left transition-all ${
+          className={`flex w-full items-center gap-4 rounded-2xl border-2 px-5 py-5 text-left transition-all ${
             mode === "text" ? "border-coffee bg-white shadow-sm" : "border-warm-border bg-white/60 hover:border-coffee-light/40 hover:bg-white"
           }`}
         >
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#E0D4C8] to-[#D7C9BB]">
-            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#6D5C4E" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#E0D4C8] to-[#D7C9BB]">
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#6D5C4E" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
             </svg>
           </div>
           <div className="flex-1">
-            <span className="text-sm font-medium">手动输入一句话</span>
-            <p className="mt-0.5 text-[11px] text-coffee-light/50">直接输入 TA 说的话和背景</p>
+            <span className="text-base font-semibold">手动输入一句话</span>
+            <p className="mt-0.5 text-xs text-coffee-light/50">直接输入 TA 说的话和背景</p>
           </div>
           <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
             className={`shrink-0 transition-transform ${mode === "text" ? "rotate-90 text-coffee" : "text-coffee-light/30"}`}
@@ -386,6 +410,52 @@ function HomeContent() {
           </svg>
         </button>
       </div>
+
+      {/* Example sentences — only show in idle mode */}
+      {mode === "idle" && (
+        <div className="mb-8">
+          <p className="mb-3 text-center text-xs text-coffee-light/50">
+            或从这几句常见的开始 ↓
+          </p>
+          <div className="flex flex-wrap justify-center gap-2">
+            {EXAMPLE_SENTENCES.map((sentence) => (
+              <button
+                key={sentence}
+                onClick={() => pickExample(sentence)}
+                className="rounded-full border border-warm-border bg-white/60 px-4 py-2 text-xs text-coffee-light transition-all hover:border-coffee-light/40 hover:bg-white hover:text-coffee hover:shadow-sm"
+              >
+                「{sentence}」
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Output preview bar — only show in idle mode */}
+      {mode === "idle" && (
+        <div className="mb-6 flex items-center justify-around rounded-2xl bg-white/50 px-3 py-4">
+          <div className="flex flex-col items-center gap-1.5 text-coffee-light">
+            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="10" /><circle cx="12" cy="12" r="6" /><circle cx="12" cy="12" r="2" />
+            </svg>
+            <span className="text-[11px]">听懂真意</span>
+          </div>
+          <div className="h-8 w-px bg-warm-border" />
+          <div className="flex flex-col items-center gap-1.5 text-coffee-light">
+            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
+            <span className="text-[11px]">教你怎么回</span>
+          </div>
+          <div className="h-8 w-px bg-warm-border" />
+          <div className="flex flex-col items-center gap-1.5 text-coffee-light">
+            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" />
+            </svg>
+            <span className="text-[11px]">提醒有没有坑</span>
+          </div>
+        </div>
+      )}
 
       {/* Switch confirmation */}
       {pendingMode && (
@@ -410,6 +480,7 @@ function HomeContent() {
             <div>
               <label className="mb-2 block text-sm font-medium">TA 说了什么</label>
               <textarea
+                ref={textareaRef}
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
                 placeholder="比如：随便吧，你开心就好"

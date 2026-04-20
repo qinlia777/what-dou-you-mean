@@ -2,10 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { generateText } from "ai";
 import { createAnthropic } from "@ai-sdk/anthropic";
 
+export const maxDuration = 60;
+
 const anthropic = createAnthropic({
   apiKey: process.env.ANTHROPIC_API_KEY,
   baseURL: process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com/v1",
 });
+
+const modelName = process.env.ANTHROPIC_MODEL || "claude-3-7-sonnet-20250219";
 
 const RECOGNITION_PROMPT = `你是一个微信聊天截图识别专家。我给你一张微信聊天截图,请帮我识别出其中所有对话消息。
 
@@ -77,7 +81,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const { text } = await generateText({
-      model: anthropic("claude-sonnet-4-5-20250929"),
+      model: anthropic(modelName),
       system: RECOGNITION_PROMPT,
       messages: [
         {

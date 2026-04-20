@@ -76,6 +76,13 @@ export default function ScreenshotFlow({ persona, onPersonaChange }: ScreenshotF
     } catch {}
   }, []);
 
+  useEffect(() => {
+    if (phase === "result" && selectedId) {
+      triggerAnalysis(persona);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [persona.id]);
+
   const allPersonas = [...PERSONAS, ...customPersonas];
   const selectedMsg = messages.find((m) => m.id === selectedId);
 

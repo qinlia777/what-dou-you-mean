@@ -2,12 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { generateText } from "ai";
 import { createAnthropic } from "@ai-sdk/anthropic";
 
+export const maxDuration = 60;
+
 const anthropic = createAnthropic({
   apiKey: process.env.ANTHROPIC_API_KEY,
   baseURL: process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com/v1",
 });
 
-const modelName = process.env.ANTHROPIC_MODEL || "claude-sonnet-4-5-20250929";
+const modelName = process.env.ANTHROPIC_MODEL || "claude-3-7-sonnet-20250219";
 
 const META_PROMPT = `你是一个人格生成器。用户会给你一个名人的名字，你要生成一个完整的"人格 prompt"——让 AI 能以这个人的视角帮用户解读聊天消息的潜台词。
 
