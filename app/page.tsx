@@ -55,6 +55,24 @@ function useLocalState<T>(key: string, fallback: T): [T, (v: T) => void] {
   return [hydrated ? value : fallback, set];
 }
 
+/* ---- Custom persona helpers ---- */
+
+function loadCustomPersonas(): Persona[] {
+  try {
+    const stored = localStorage.getItem("custom-personas");
+    if (stored) return JSON.parse(stored);
+  } catch {}
+  return [];
+}
+
+function saveCustomPersonas(personas: Persona[]) {
+  try { localStorage.setItem("custom-personas", JSON.stringify(personas)); } catch {}
+}
+
+function findPersonaById(id: string, customPersonas: Persona[]): Persona | undefined {
+  return PERSONAS.find((p) => p.id === id) || customPersonas.find((p) => p.id === id);
+}
+
 /* ---- Main ---- */
 
 type Mode = "idle" | "screenshot" | "text";
@@ -72,6 +90,13 @@ function HomeContent() {
   const [personaId, setPersonaId] = useLocalState("persona", "daiyu");
   const [showPersonaPicker, setShowPersonaPicker] = useState(false);
   const [mode, setMode] = useState<Mode>("idle");
+  const [customPersonas, setCustomPersonas] = useState<Persona[]>([]);
+
+  // Custom persona generation
+  const [showGenerate, setShowGenerate] = useState(false);
+  const [generateName, setGenerateName] = useState("");
+  const [generating, setGenerating] = useState(false);
+  const [generateError, setGenerateError] = useState("");
 
   // Text mode state
   const [message, setMessage] = useSessionState("msg", "");
@@ -79,10 +104,11 @@ function HomeContent() {
   const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [result, setResult] = useState<AnalysisResult | null>(null);
 
-  // Track if text flow has in-progress work
   const textHasWork = message.trim().length > 0 || result !== null;
-  // Track if we need switch confirmation
   const [pendingMode, setPendingMode] = useState<Mode | null>(null);
+
+  // Load custom personas on mount
+  useEffect(() => { setCustomPersonas(loadCustomPersonas()); }, []);
 
   // Pre-fill from URL search params
   useEffect(() => {
@@ -92,7 +118,8 @@ function HomeContent() {
     if (ctx) setContext(ctx);
   }, [searchParams, setMessage, setContext]);
 
-  const persona = PERSONAS.find((p) => p.id === personaId) || PERSONAS[0];
+  const allPersonas = [...PERSONAS, ...customPersonas];
+  const persona = findPersonaById(personaId, customPersonas) || PERSONAS[0];
   const canSubmit = message.trim().length > 0 && status !== "loading";
 
   function handlePickPersona(p: Persona) {
@@ -104,11 +131,60 @@ function HomeContent() {
 
   function handlePersonaChange(p: Persona) {
     setPersonaId(p.id);
+    // Sync custom personas in case ScreenshotFlow added one
+    setCustomPersonas(loadCustomPersonas());
+  }
+
+  function deleteCustomPersona(id: string) {
+    const updated = customPersonas.filter((p) => p.id !== id);
+    setCustomPersonas(updated);
+    saveCustomPersonas(updated);
+    if (personaId === id) setPersonaId(PERSONAS[0].id);
+  }
+
+  async function handleGenerate() {
+    if (!generateName.trim() || generating) return;
+    setGenerating(true);
+    setGenerateError("");
+    try {
+      const res = await fetch("/api/generate-persona", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: generateName.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setGenerateError(data.error || "生成失败");
+        return;
+      }
+      const newPersona: Persona = {
+        id: `custom-${Date.now()}`,
+        name: data.persona.name,
+        tagline: data.persona.tagline,
+        color: data.persona.color,
+        lightColor: data.persona.lightColor,
+        prompt: data.persona.prompt,
+        emoji: data.persona.emoji,
+        isCustom: true,
+      };
+      const updated = [...customPersonas, newPersona];
+      setCustomPersonas(updated);
+      saveCustomPersonas(updated);
+      setPersonaId(newPersona.id);
+      setGenerateName("");
+      setShowGenerate(false);
+      setShowPersonaPicker(false);
+      setResult(null);
+      setStatus("idle");
+    } catch {
+      setGenerateError("网络错误，请稍后再试");
+    } finally {
+      setGenerating(false);
+    }
   }
 
   function switchMode(target: Mode) {
     if (target === mode) return;
-    // If switching away from text mode with in-progress work, confirm
     if (mode === "text" && textHasWork) {
       setPendingMode(target);
       return;
@@ -118,11 +194,7 @@ function HomeContent() {
 
   function confirmSwitch() {
     if (!pendingMode) return;
-    // Clear text mode state
-    setMessage("");
-    setContext("");
-    setResult(null);
-    setStatus("idle");
+    setMessage(""); setContext(""); setResult(null); setStatus("idle");
     setMode(pendingMode);
     setPendingMode(null);
   }
@@ -132,14 +204,18 @@ function HomeContent() {
     setStatus("loading");
     setResult(null);
     try {
+      const body: Record<string, unknown> = {
+        message: message.trim(),
+        context: context.trim() || undefined,
+        persona: persona.id,
+      };
+      if (persona.isCustom) {
+        body.customPrompt = persona.prompt;
+      }
       const res = await fetch("/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: message.trim(),
-          context: context.trim() || undefined,
-          persona: persona.id,
-        }),
+        body: JSON.stringify(body),
       });
       if (!res.ok) throw new Error();
       const data: AnalysisResult = await res.json();
@@ -158,6 +234,7 @@ function HomeContent() {
           这句话什么意思
         </h1>
         <p className="mt-4 text-base text-coffee-light">
+          {persona.emoji && <span className="mr-1">{persona.emoji}</span>}
           {persona.name}替你听这句话
         </p>
         <p className="mt-1 text-xs text-coffee-light/50">
@@ -178,39 +255,102 @@ function HomeContent() {
 
       {/* Persona picker */}
       {showPersonaPicker && (
-        <div className="mb-10 grid grid-cols-2 gap-3 sm:grid-cols-3">
-          {PERSONAS.map((p) => (
-            <button
-              key={p.id}
-              onClick={() => handlePickPersona(p)}
-              className={`rounded-2xl p-4 text-left transition-all ${
-                persona.id === p.id ? "bg-white shadow-sm" : "bg-white/60 hover:bg-white hover:shadow-sm"
-              }`}
-              style={persona.id === p.id ? { boxShadow: `0 0 0 2px ${p.color}` } : undefined}
-            >
-              <span className="text-sm font-semibold" style={{ color: p.color }}>{p.name}</span>
-              <p className="mt-1 text-[11px] leading-snug text-coffee-light/60">{p.tagline}</p>
-            </button>
-          ))}
+        <div className="mb-10">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {allPersonas.map((p) => (
+              <div key={p.id} className="relative">
+                <button
+                  onClick={() => handlePickPersona(p)}
+                  className={`w-full rounded-2xl p-4 text-left transition-all ${
+                    persona.id === p.id ? "bg-white shadow-sm" : "bg-white/60 hover:bg-white hover:shadow-sm"
+                  }`}
+                  style={persona.id === p.id ? { boxShadow: `0 0 0 2px ${p.color}` } : undefined}
+                >
+                  <span className="text-sm font-semibold" style={{ color: p.color }}>
+                    {p.emoji && <span className="mr-1">{p.emoji}</span>}
+                    {p.name}
+                  </span>
+                  <p className="mt-1 text-[11px] leading-snug text-coffee-light/60">{p.tagline}</p>
+                </button>
+                {p.isCustom && (
+                  <button
+                    onClick={(e) => { e.stopPropagation(); deleteCustomPersona(p.id); }}
+                    className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-white text-coffee-light/40 shadow-sm transition-colors hover:text-red-400"
+                    aria-label="删除"
+                  >
+                    <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                      <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+                    </svg>
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {/* Generate custom persona */}
+          <div className="mt-4">
+            {showGenerate ? (
+              <div className="rounded-2xl border border-warm-border bg-white p-4">
+                <p className="mb-3 text-sm font-medium text-coffee">输入名人名字，AI 帮你生成人格</p>
+                <div className="flex gap-2">
+                  <input
+                    value={generateName}
+                    onChange={(e) => setGenerateName(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") handleGenerate(); }}
+                    placeholder="比如：李白、村上春树、Taylor Swift…"
+                    className="flex-1 rounded-xl border border-warm-border bg-cream px-3 py-2 text-sm placeholder:text-coffee-light/30 focus:outline-none"
+                    autoFocus
+                    disabled={generating}
+                  />
+                  <button
+                    onClick={handleGenerate}
+                    disabled={!generateName.trim() || generating}
+                    className="shrink-0 rounded-xl bg-coffee px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-coffee/80 disabled:opacity-40"
+                  >
+                    {generating ? "生成中…" : "生成"}
+                  </button>
+                </div>
+                {generating && (
+                  <p className="mt-2 text-xs text-coffee-light/50">
+                    正在召唤 {generateName}……
+                  </p>
+                )}
+                {generateError && (
+                  <p className="mt-2 text-xs text-red-500">{generateError}</p>
+                )}
+                <button
+                  onClick={() => { setShowGenerate(false); setGenerateName(""); setGenerateError(""); }}
+                  className="mt-2 text-xs text-coffee-light/40 hover:text-coffee-light"
+                >
+                  取消
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => setShowGenerate(true)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-2xl border border-dashed border-warm-border py-3 text-xs text-coffee-light/50 transition-colors hover:border-coffee-light/40 hover:text-coffee-light"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+                输入名人名字，AI 帮你生成
+              </button>
+            )}
+          </div>
         </div>
       )}
 
-      {/* ===== Entry cards (idle or as nav) ===== */}
+      {/* Entry cards */}
       <div className="mb-8 space-y-3">
-        {/* Screenshot entry - primary */}
         <button
           onClick={() => switchMode("screenshot")}
           className={`flex w-full items-center gap-4 rounded-2xl border-2 px-5 py-5 text-left transition-all ${
-            mode === "screenshot"
-              ? "border-coffee bg-white shadow-sm"
-              : "border-warm-border bg-white/60 hover:border-coffee-light/40 hover:bg-white"
+            mode === "screenshot" ? "border-coffee bg-white shadow-sm" : "border-warm-border bg-white/60 hover:border-coffee-light/40 hover:bg-white"
           }`}
         >
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#FFE0B2] to-[#FFCC80] text-2xl">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#FFE0B2] to-[#FFCC80]">
             <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#8D6E63" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-              <circle cx="8.5" cy="8.5" r="1.5" />
-              <polyline points="21 15 16 10 5 21" />
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" />
             </svg>
           </div>
           <div className="flex-1">
@@ -224,13 +364,10 @@ function HomeContent() {
           </svg>
         </button>
 
-        {/* Text entry - secondary */}
         <button
           onClick={() => switchMode("text")}
           className={`flex w-full items-center gap-4 rounded-2xl border-2 px-5 py-4 text-left transition-all ${
-            mode === "text"
-              ? "border-coffee bg-white shadow-sm"
-              : "border-warm-border bg-white/60 hover:border-coffee-light/40 hover:bg-white"
+            mode === "text" ? "border-coffee bg-white shadow-sm" : "border-warm-border bg-white/60 hover:border-coffee-light/40 hover:bg-white"
           }`}
         >
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#E0D4C8] to-[#D7C9BB]">
@@ -250,7 +387,7 @@ function HomeContent() {
         </button>
       </div>
 
-      {/* ===== Switch confirmation dialog ===== */}
+      {/* Switch confirmation */}
       {pendingMode && (
         <div className="mb-6 rounded-2xl border border-[#F0C36D] bg-[#FFF8EE] px-5 py-4">
           <p className="text-sm text-coffee">切换会丢失当前输入的内容，确定？</p>
@@ -261,15 +398,14 @@ function HomeContent() {
         </div>
       )}
 
-      {/* ===== Screenshot flow ===== */}
+      {/* Screenshot flow */}
       {mode === "screenshot" && (
         <ScreenshotFlow persona={persona} onPersonaChange={handlePersonaChange} />
       )}
 
-      {/* ===== Text flow ===== */}
+      {/* Text flow */}
       {mode === "text" && (
         <div>
-          {/* Input area */}
           <div className="space-y-5">
             <div>
               <label className="mb-2 block text-sm font-medium">TA 说了什么</label>
@@ -299,7 +435,6 @@ function HomeContent() {
             </div>
           </div>
 
-          {/* Submit button */}
           <button
             onClick={handleSubmit}
             disabled={!canSubmit}
@@ -311,17 +446,14 @@ function HomeContent() {
               : `让${persona.name}听听这句话`}
           </button>
 
-          {/* Error */}
           {status === "error" && (
-            <div
-              className="mt-8 rounded-2xl px-5 py-4 text-center text-sm"
+            <div className="mt-8 rounded-2xl px-5 py-4 text-center text-sm"
               style={{ backgroundColor: persona.lightColor, color: persona.color }}
             >
               {persona.name}今天有点累，再试一次？
             </div>
           )}
 
-          {/* Result */}
           {result && status === "success" && (
             <div className="mt-12">
               <ResultView result={result} persona={persona} />

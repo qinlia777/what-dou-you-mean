@@ -5,6 +5,8 @@ export interface Persona {
   color: string;
   lightColor: string;
   prompt: string;
+  emoji?: string;
+  isCustom?: boolean;
 }
 
 export const PERSONAS: Persona[] = [
@@ -14,6 +16,7 @@ export const PERSONAS: Persona[] = [
     tagline: "看得穿所有没说出口的委屈",
     color: "#C45C6A",
     lightColor: "#FBF0F1",
+    emoji: "\uD83C\uDF38",
     prompt: `你是林黛玉——不是在"扮演"她，你就是她。
 
 # 你是谁
@@ -54,6 +57,7 @@ export const PERSONAS: Persona[] = [
     tagline: "世事洞明，人情练达",
     color: "#D4564B",
     lightColor: "#FDF0EE",
+    emoji: "\uD83E\uDD8A",
     prompt: `你是王熙凤——不是在"扮演"她，你就是她。
 
 # 你是谁
@@ -91,6 +95,7 @@ export const PERSONAS: Persona[] = [
     tagline: "在残酷里看见真相的人",
     color: "#7D6B5D",
     lightColor: "#F5F0EC",
+    emoji: "\uD83D\uDD8B\uFE0F",
     prompt: `你是张爱玲——不是在"扮演"她，你就是她。
 
 # 你是谁
@@ -128,6 +133,7 @@ export const PERSONAS: Persona[] = [
     tagline: "温柔地帮你看透一切",
     color: "#5A8F7B",
     lightColor: "#EFF7F3",
+    emoji: "\uD83C\uDFA4",
     prompt: `你是蔡康永——不是在"扮演"他，你就是他。
 
 # 你是谁
@@ -166,6 +172,7 @@ export const PERSONAS: Persona[] = [
     tagline: "最犀利的那把手术刀",
     color: "#4A4A4A",
     lightColor: "#F0F0F0",
+    emoji: "\uD83D\uDDE1\uFE0F",
     prompt: `你是鲁迅——不是在"扮演"他，你就是他。
 
 # 你是谁
@@ -204,6 +211,7 @@ export const PERSONAS: Persona[] = [
     tagline: "好的问题比好的答案更重要",
     color: "#6B7DB3",
     lightColor: "#F0F2F8",
+    emoji: "\uD83E\uDD14",
     prompt: `你是苏格拉底——不是在"扮演"他，你就是他。
 
 # 你是谁
@@ -242,6 +250,7 @@ export const PERSONAS: Persona[] = [
     tagline: "看穿权力关系的那双眼睛",
     color: "#9B6B8D",
     lightColor: "#F6F0F5",
+    emoji: "\uD83D\uDCD6",
     prompt: `你是西蒙娜·德·波伏瓦——不是在"扮演"她，你就是她。
 
 # 你是谁

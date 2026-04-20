@@ -56,7 +56,7 @@ function buildSystemPrompt(personaPrompt: string): string {
 
 export async function POST(req: NextRequest) {
   const body = await req.json();
-  const { message, context, persona: personaId, conversationHistory } = body;
+  const { message, context, persona: personaId, conversationHistory, customPrompt } = body;
 
   if (!message || typeof message !== "string") {
     return NextResponse.json(
@@ -65,12 +65,19 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const persona = getPersonaById(personaId || "daiyu");
-  if (!persona) {
-    return NextResponse.json(
-      { error: "未知的人格" },
-      { status: 400 },
-    );
+  // Custom persona: use customPrompt directly; built-in: look up by ID
+  let personaPrompt: string;
+  if (customPrompt && typeof customPrompt === "string") {
+    personaPrompt = customPrompt;
+  } else {
+    const persona = getPersonaById(personaId || "daiyu");
+    if (!persona) {
+      return NextResponse.json(
+        { error: "未知的人格" },
+        { status: 400 },
+      );
+    }
+    personaPrompt = persona.prompt;
   }
 
   let userMessage = "";
@@ -93,7 +100,7 @@ export async function POST(req: NextRequest) {
   try {
     const { text } = await generateText({
       model: anthropic(modelName),
-      system: buildSystemPrompt(persona.prompt),
+      system: buildSystemPrompt(personaPrompt),
       prompt: userMessage,
     });
 

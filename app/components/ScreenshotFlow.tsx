@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 import html2canvas from "html2canvas";
 import { PERSONAS, type Persona } from "@/app/lib/personas";
 import type { AnalysisResult } from "@/app/lib/types";
@@ -62,7 +62,58 @@ export default function ScreenshotFlow({ persona, onPersonaChange }: ScreenshotF
 
   const [saving, setSaving] = useState(false);
 
+  // Custom persona state
+  const [customPersonas, setCustomPersonas] = useState<Persona[]>([]);
+  const [showGenerate, setShowGenerate] = useState(false);
+  const [generateName, setGenerateName] = useState("");
+  const [generating, setGenerating] = useState(false);
+  const [generateError, setGenerateError] = useState("");
+
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem("custom-personas");
+      if (stored) setCustomPersonas(JSON.parse(stored));
+    } catch {}
+  }, []);
+
+  const allPersonas = [...PERSONAS, ...customPersonas];
   const selectedMsg = messages.find((m) => m.id === selectedId);
+
+  function deleteCustomPersona(id: string) {
+    const updated = customPersonas.filter((p) => p.id !== id);
+    setCustomPersonas(updated);
+    try { localStorage.setItem("custom-personas", JSON.stringify(updated)); } catch {}
+  }
+
+  async function handleGenerate() {
+    if (!generateName.trim() || generating) return;
+    setGenerating(true);
+    setGenerateError("");
+    try {
+      const res = await fetch("/api/generate-persona", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: generateName.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) { setGenerateError(data.error || "生成失败"); return; }
+      const newPersona: Persona = {
+        id: `custom-${Date.now()}`, name: data.persona.name, tagline: data.persona.tagline,
+        color: data.persona.color, lightColor: data.persona.lightColor, prompt: data.persona.prompt,
+        emoji: data.persona.emoji, isCustom: true,
+      };
+      const updated = [...customPersonas, newPersona];
+      setCustomPersonas(updated);
+      try { localStorage.setItem("custom-personas", JSON.stringify(updated)); } catch {}
+      setGenerateName(""); setShowGenerate(false); setGenerateError("");
+      // Auto-analyze with new persona
+      triggerAnalysis(newPersona);
+    } catch {
+      setGenerateError("网络错误，请稍后再试");
+    } finally {
+      setGenerating(false);
+    }
+  }
 
   /* ---- File handling ---- */
 
@@ -157,15 +208,17 @@ export default function ScreenshotFlow({ persona, onPersonaChange }: ScreenshotF
     onPersonaChange(p);
     setPhase("analyzing"); setAnalysis(null); 
     try {
+      const body: Record<string, unknown> = {
+        message: msg.text,
+        context: summary || undefined,
+        persona: p.id,
+        conversationHistory: messages.map((m) => ({ sender: m.sender, text: m.text })),
+      };
+      if (p.isCustom) body.customPrompt = p.prompt;
       const res = await fetch("/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: msg.text,
-          context: summary || undefined,
-          persona: p.id,
-          conversationHistory: messages.map((m) => ({ sender: m.sender, text: m.text })),
-        }),
+        body: JSON.stringify(body),
       });
       if (!res.ok) throw new Error();
       const data: AnalysisResult = await res.json();
@@ -369,15 +422,56 @@ export default function ScreenshotFlow({ persona, onPersonaChange }: ScreenshotF
           <div>
             <p className="mb-4 text-center text-sm font-medium">选一个人来帮你听</p>
             <div className="grid grid-cols-2 gap-3">
-              {PERSONAS.map((p) => (
-                <button key={p.id} onClick={() => triggerAnalysis(p)}
-                  className={`rounded-2xl p-4 text-left transition-all hover:bg-white hover:shadow-sm active:scale-[0.98] ${persona.id === p.id ? "bg-white shadow-sm" : "bg-white/80"}`}
-                  style={persona.id === p.id ? { boxShadow: `0 0 0 2px ${p.color}` } : undefined}
-                >
-                  <span className="text-sm font-semibold" style={{ color: p.color }}>{p.name}</span>
-                  <p className="mt-1 text-[11px] leading-snug text-coffee-light/60">{p.tagline}</p>
-                </button>
+              {allPersonas.map((p) => (
+                <div key={p.id} className="relative">
+                  <button onClick={() => triggerAnalysis(p)}
+                    className={`w-full rounded-2xl p-4 text-left transition-all hover:bg-white hover:shadow-sm active:scale-[0.98] ${persona.id === p.id ? "bg-white shadow-sm" : "bg-white/80"}`}
+                    style={persona.id === p.id ? { boxShadow: `0 0 0 2px ${p.color}` } : undefined}
+                  >
+                    <span className="text-sm font-semibold" style={{ color: p.color }}>
+                      {p.emoji && <span className="mr-1">{p.emoji}</span>}{p.name}
+                    </span>
+                    <p className="mt-1 text-[11px] leading-snug text-coffee-light/60">{p.tagline}</p>
+                  </button>
+                  {p.isCustom && (
+                    <button onClick={(e) => { e.stopPropagation(); deleteCustomPersona(p.id); }}
+                      className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-white text-coffee-light/40 shadow-sm transition-colors hover:text-red-400"
+                      aria-label="删除"
+                    >
+                      <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                        <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+                      </svg>
+                    </button>
+                  )}
+                </div>
               ))}
+            </div>
+            {/* Generate custom persona */}
+            <div className="mt-4">
+              {showGenerate ? (
+                <div className="rounded-2xl border border-warm-border bg-white p-4">
+                  <p className="mb-3 text-sm font-medium text-coffee">输入名人名字，AI 帮你生成人格</p>
+                  <div className="flex gap-2">
+                    <input value={generateName} onChange={(e) => setGenerateName(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === "Enter") handleGenerate(); }}
+                      placeholder="比如：李白、村上春树…" disabled={generating} autoFocus
+                      className="flex-1 rounded-xl border border-warm-border bg-cream px-3 py-2 text-sm placeholder:text-coffee-light/30 focus:outline-none" />
+                    <button onClick={handleGenerate} disabled={!generateName.trim() || generating}
+                      className="shrink-0 rounded-xl bg-coffee px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-coffee/80 disabled:opacity-40"
+                    >{generating ? "生成中…" : "生成"}</button>
+                  </div>
+                  {generating && <p className="mt-2 text-xs text-coffee-light/50">正在召唤 {generateName}……</p>}
+                  {generateError && <p className="mt-2 text-xs text-red-500">{generateError}</p>}
+                  <button onClick={() => { setShowGenerate(false); setGenerateName(""); setGenerateError(""); }}
+                    className="mt-2 text-xs text-coffee-light/40 hover:text-coffee-light">取消</button>
+                </div>
+              ) : (
+                <button onClick={() => setShowGenerate(true)}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-2xl border border-dashed border-warm-border py-3 text-xs text-coffee-light/50 transition-colors hover:border-coffee-light/40 hover:text-coffee-light">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+                  输入名人名字，AI 帮你生成
+                </button>
+              )}
             </div>
           </div>
           <button onClick={() => setPhase("chat")} className="flex w-full items-center justify-center gap-1.5 text-xs text-coffee-light/40 transition-colors hover:text-coffee-light">
@@ -391,7 +485,7 @@ export default function ScreenshotFlow({ persona, onPersonaChange }: ScreenshotF
       {phase === "analyzing" && selectedMsg && (
         <div className="space-y-6">
           <div className="flex items-center justify-center gap-2 pt-2">
-            <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: persona.color }} />
+            {persona.emoji && <span className="text-lg">{persona.emoji}</span>}
             <span className="text-sm font-medium" style={{ color: persona.color }}>{persona.name}</span>
           </div>
           <div className="rounded-2xl px-5 py-4" style={{ backgroundColor: persona.lightColor }}>
@@ -409,7 +503,7 @@ export default function ScreenshotFlow({ persona, onPersonaChange }: ScreenshotF
         <div className="space-y-8">
           <div ref={resultRef} className="space-y-6 rounded-3xl bg-cream px-1 py-2">
             <div className="flex items-center justify-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: persona.color }} />
+              {persona.emoji && <span className="text-lg">{persona.emoji}</span>}
               <span className="text-sm font-medium" style={{ color: persona.color }}>{persona.name}的解读</span>
             </div>
             <div className="rounded-2xl px-5 py-4" style={{ backgroundColor: persona.lightColor }}>
