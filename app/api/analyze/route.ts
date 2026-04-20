@@ -56,7 +56,7 @@ function buildSystemPrompt(personaPrompt: string): string {
 
 export async function POST(req: NextRequest) {
   const body = await req.json();
-  const { message, context, persona: personaId } = body;
+  const { message, context, persona: personaId, conversationHistory } = body;
 
   if (!message || typeof message !== "string") {
     return NextResponse.json(
@@ -73,7 +73,19 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let userMessage = `TA 说的话：「${message}」`;
+  let userMessage = "";
+
+  // Prepend conversation history if available
+  if (Array.isArray(conversationHistory) && conversationHistory.length > 0) {
+    const formatted = conversationHistory
+      .map((m: { sender: string; text: string }) =>
+        m.sender === "self" ? `你：${m.text}` : `TA：${m.text}`,
+      )
+      .join("\n");
+    userMessage += `# 对话上下文\n这句话不是孤立的，它出现在一段对话里。以下是完整对话流：\n${formatted}\n\n`;
+  }
+
+  userMessage += `TA 说的话：「${message}」`;
   if (context) {
     userMessage += `\n背景补充：${context}`;
   }

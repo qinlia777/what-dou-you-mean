@@ -1,6 +1,8 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, Suspense } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { PERSONAS, type Persona } from "@/app/lib/personas";
 
 interface SignatureBlock {
@@ -71,12 +73,29 @@ function useLocalState<T>(key: string, fallback: T): [T, (v: T) => void] {
 /* ---- 主组件 ---- */
 
 export default function Home() {
+  return (
+    <Suspense>
+      <HomeContent />
+    </Suspense>
+  );
+}
+
+function HomeContent() {
+  const searchParams = useSearchParams();
   const [personaId, setPersonaId] = useLocalState("persona", "daiyu");
   const [showPersonaPicker, setShowPersonaPicker] = useState(false);
   const [message, setMessage] = useSessionState("msg", "");
   const [context, setContext] = useSessionState("ctx", "");
   const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [result, setResult] = useState<AnalysisResult | null>(null);
+
+  // Pre-fill from URL search params (e.g. from screenshot recognition)
+  useEffect(() => {
+    const msg = searchParams.get("msg");
+    const ctx = searchParams.get("ctx");
+    if (msg) setMessage(msg);
+    if (ctx) setContext(ctx);
+  }, [searchParams, setMessage, setContext]);
 
   const persona = PERSONAS.find((p) => p.id === personaId) || PERSONAS[0];
   const canSubmit = message.trim().length > 0 && status !== "loading";
@@ -219,6 +238,49 @@ export default function Home() {
           ? `${persona.name}正在听…`
           : `让${persona.name}听听这句话`}
       </button>
+
+      {/* 截图入口 */}
+      <Link
+        href="/screenshot"
+        className="mt-4 flex w-full items-center gap-3 rounded-2xl border border-dashed border-warm-border bg-white/60 px-5 py-4 transition-colors hover:border-coffee-light/40 hover:bg-white"
+      >
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="20"
+          height="20"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="shrink-0 text-coffee-light/50"
+        >
+          <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+          <circle cx="8.5" cy="8.5" r="1.5" />
+          <polyline points="21 15 16 10 5 21" />
+        </svg>
+        <div>
+          <span className="text-sm font-medium">上传微信截图</span>
+          <p className="mt-0.5 text-xs text-coffee-light/50">
+            拍一张聊天截图，AI 帮你识别对话内容
+          </p>
+        </div>
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="ml-auto shrink-0 text-coffee-light/30"
+        >
+          <polyline points="9 18 15 12 9 6" />
+        </svg>
+      </Link>
 
       {/* 错误提示 */}
       {status === "error" && (
