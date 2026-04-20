@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import html2canvas from "html2canvas";
 import { PERSONAS, type Persona } from "@/app/lib/personas";
@@ -12,6 +12,7 @@ interface RecognizedMessage {
   sender: "other" | "self";
   text: string;
   type: "text" | "image" | "voice" | "emoji";
+  edited?: boolean;
 }
 
 interface RecognitionSuccess {
@@ -45,7 +46,7 @@ interface AnalysisResult {
   replies: { style: string; text: string }[];
 }
 
-type Phase = "upload" | "loading" | "chat" | "persona" | "analyzing" | "result" | "error";
+type Phase = "upload" | "preview" | "loading" | "chat" | "persona" | "analyzing" | "result" | "error";
 
 /* ---- Main Component ---- */
 
@@ -56,48 +57,78 @@ export default function ScreenshotPage() {
 
   const [phase, setPhase] = useState<Phase>("upload");
   const [preview, setPreview] = useState<string | null>(null);
-  const [recognition, setRecognition] = useState<RecognitionSuccess | null>(null);
+  const [fileData, setFileData] = useState<{ base64: string; mediaType: string } | null>(null);
+  const [messages, setMessages] = useState<RecognizedMessage[]>([]);
+  const [summary, setSummary] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editText, setEditText] = useState("");
+  const [addingMsg, setAddingMsg] = useState(false);
+  const [newMsgSender, setNewMsgSender] = useState<"other" | "self">("other");
+  const [newMsgText, setNewMsgText] = useState("");
   const [persona, setPersona] = useState<Persona | null>(null);
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [showMore, setShowMore] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const selectedMsg = recognition?.messages.find((m) => m.id === selectedId);
+  const selectedMsg = messages.find((m) => m.id === selectedId);
+
+  // Load default persona from localStorage
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem("persona");
+      if (stored) {
+        const id = JSON.parse(stored);
+        const found = PERSONAS.find((p) => p.id === id);
+        if (found) setPersona(found);
+      }
+    } catch {}
+    if (!persona) setPersona(PERSONAS[0]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /* ---- File handling ---- */
 
-  const processFile = useCallback(async (file: File) => {
+  const handleFile = useCallback((file: File) => {
     if (!file.type.startsWith("image/")) {
       setErrorMsg("请上传图片文件");
       setPhase("error");
       return;
     }
-
     const previewUrl = URL.createObjectURL(file);
     setPreview(previewUrl);
-    setPhase("loading");
     setErrorMsg("");
-    setRecognition(null);
     setAnalysis(null);
     setPicking(false);
+    setMessages([]);
 
-    const buffer = await file.arrayBuffer();
-    const bytes = new Uint8Array(buffer);
-    let binary = "";
-    for (let i = 0; i < bytes.length; i++) {
-      binary += String.fromCharCode(bytes[i]);
-    }
-    const base64 = btoa(binary);
+    // Read file to base64 for later use
+    const reader = new FileReader();
+    reader.onload = () => {
+      const arrayBuffer = reader.result as ArrayBuffer;
+      const bytes = new Uint8Array(arrayBuffer);
+      let binary = "";
+      for (let i = 0; i < bytes.length; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      setFileData({ base64: btoa(binary), mediaType: file.type });
+      setPhase("preview");
+    };
+    reader.readAsArrayBuffer(file);
+  }, []);
+
+  async function startRecognition() {
+    if (!fileData) return;
+    setPhase("loading");
 
     try {
       const res = await fetch("/api/recognize-screenshot", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ imageBase64: base64, mediaType: file.type }),
+        body: JSON.stringify({ imageBase64: fileData.base64, mediaType: fileData.mediaType }),
       });
       const data: RecognitionResult = await res.json();
       if (!data.success) {
@@ -105,7 +136,8 @@ export default function ScreenshotPage() {
         setPhase("error");
         return;
       }
-      setRecognition(data);
+      setMessages(data.messages);
+      setSummary(data.summary);
       setSelectedId(data.last_other_message_id || null);
       setPicking(false);
       setPhase("chat");
@@ -113,44 +145,87 @@ export default function ScreenshotPage() {
       setErrorMsg("识别服务暂时不可用，请稍后再试");
       setPhase("error");
     }
-  }, []);
+  }
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    if (file) processFile(file);
+    if (file) handleFile(file);
   }
 
   function handleDrop(e: React.DragEvent) {
     e.preventDefault();
     setIsDragOver(false);
     const file = e.dataTransfer.files?.[0];
-    if (file) processFile(file);
+    if (file) handleFile(file);
   }
 
   function handleReset() {
     setPhase("upload");
     setPreview(null);
-    setRecognition(null);
+    setFileData(null);
+    setMessages([]);
+    setSummary("");
     setErrorMsg("");
     setSelectedId(null);
     setPicking(false);
-    setPersona(null);
+    setEditingId(null);
+    setAddingMsg(false);
     setAnalysis(null);
     setShowMore(false);
     if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
+  /* ---- Message editing ---- */
+
+  function startEdit(msg: RecognizedMessage) {
+    setEditingId(msg.id);
+    setEditText(msg.text);
+  }
+
+  function saveEdit() {
+    if (!editingId) return;
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === editingId ? { ...m, text: editText, edited: true } : m,
+      ),
+    );
+    setEditingId(null);
+    setEditText("");
+  }
+
+  function deleteMessage(id: string) {
+    setMessages((prev) => prev.filter((m) => m.id !== id));
+    if (selectedId === id) setSelectedId(null);
+  }
+
+  function addMessage() {
+    if (!newMsgText.trim()) return;
+    const newMsg: RecognizedMessage = {
+      id: `added-${Date.now()}`,
+      sender: newMsgSender,
+      text: newMsgText.trim(),
+      type: "text",
+      edited: true,
+    };
+    setMessages((prev) => [...prev, newMsg]);
+    setNewMsgText("");
+    setAddingMsg(false);
+  }
+
   /* ---- Analysis ---- */
 
   async function triggerAnalysis(p: Persona) {
-    if (!selectedMsg || !recognition) return;
+    const msg = messages.find((m) => m.id === selectedId);
+    if (!msg) return;
     setPersona(p);
     setPhase("analyzing");
     setAnalysis(null);
     setShowMore(false);
 
-    // Build conversation history from recognized messages
-    const conversationHistory = recognition.messages.map((m) => ({
+    // Save persona choice
+    try { localStorage.setItem("persona", JSON.stringify(p.id)); } catch {}
+
+    const conversationHistory = messages.map((m) => ({
       sender: m.sender,
       text: m.text,
     }));
@@ -160,8 +235,8 @@ export default function ScreenshotPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          message: selectedMsg.text,
-          context: recognition.summary || undefined,
+          message: msg.text,
+          context: summary || undefined,
           persona: p.id,
           conversationHistory,
         }),
@@ -176,8 +251,9 @@ export default function ScreenshotPage() {
     }
   }
 
-  function handlePickPersona(p: Persona) {
-    triggerAnalysis(p);
+  function handleAnalyzeWithDefault() {
+    if (!selectedId || !persona) return;
+    triggerAnalysis(persona);
   }
 
   /* ---- Save as image ---- */
@@ -206,7 +282,7 @@ export default function ScreenshotPage() {
 
   return (
     <main className="mx-auto max-w-[600px] px-5 py-16 pb-28">
-      {/* Header — hide on result phase (replaced by persona badge) */}
+      {/* Header */}
       {phase !== "result" && phase !== "analyzing" && (
         <header className="mb-10 text-center">
           <h1 className="font-serif text-3xl font-bold sm:text-4xl">
@@ -249,6 +325,29 @@ export default function ScreenshotPage() {
         </div>
       )}
 
+      {/* ===== Phase: preview (new) ===== */}
+      {phase === "preview" && preview && (
+        <div className="space-y-6">
+          <div className="overflow-hidden rounded-2xl border border-warm-border">
+            <img src={preview} alt="截图预览" className="w-full" />
+          </div>
+          <div className="flex gap-3">
+            <button
+              onClick={() => { handleReset(); }}
+              className="flex-1 rounded-2xl border border-warm-border py-3.5 text-sm font-medium text-coffee-light transition-colors hover:bg-white"
+            >
+              重新选择
+            </button>
+            <button
+              onClick={startRecognition}
+              className="flex-1 rounded-2xl bg-accent py-3.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-accent-hover hover:shadow-md active:scale-[0.99]"
+            >
+              开始识别
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* ===== Phase: loading ===== */}
       {phase === "loading" && preview && (
         <div className="space-y-6">
@@ -263,20 +362,21 @@ export default function ScreenshotPage() {
         </div>
       )}
 
-      {/* ===== Phase: chat (message bubbles) ===== */}
-      {phase === "chat" && recognition && (
+      {/* ===== Phase: chat (editable message bubbles) ===== */}
+      {phase === "chat" && messages.length > 0 && (
         <div className="space-y-6">
-          {/* Summary bar */}
+          {/* Summary */}
           <div className="rounded-2xl bg-white/80 px-5 py-3">
             <p className="text-xs text-coffee-light/50">对话摘要</p>
-            <p className="mt-0.5 text-sm text-coffee">{recognition.summary}</p>
+            <p className="mt-0.5 text-sm text-coffee">{summary}</p>
           </div>
 
           {/* Chat bubbles */}
           <div className="space-y-3 rounded-2xl bg-[#EDEDED] px-4 py-5">
-            {recognition.messages.map((msg) => {
+            {messages.map((msg) => {
               const isOther = msg.sender === "other";
               const isSelected = selectedId === msg.id;
+              const isEditing = editingId === msg.id;
               const canSelect = isOther && picking;
 
               return (
@@ -284,32 +384,121 @@ export default function ScreenshotPage() {
                   key={msg.id}
                   className={`flex ${isOther ? "justify-start" : "justify-end"}`}
                 >
-                  <button
-                    type="button"
-                    onClick={() => canSelect && setSelectedId(msg.id)}
-                    disabled={!canSelect}
-                    className={`relative max-w-[75%] rounded-xl px-3.5 py-2.5 text-left text-sm leading-relaxed transition-all ${
-                      isOther
-                        ? "bg-white text-coffee"
-                        : "bg-[#95EC69] text-coffee"
-                    } ${canSelect ? "cursor-pointer hover:opacity-80" : ""}`}
-                    style={
-                      isSelected
-                        ? { boxShadow: "0 0 0 2px #C45C6A" }
-                        : undefined
-                    }
-                  >
-                    {msg.text}
-                    {isSelected && (
+                  <div className="relative max-w-[80%]">
+                    {isEditing ? (
+                      /* Editing mode */
+                      <div className={`rounded-xl p-1 ${isOther ? "bg-white" : "bg-[#95EC69]"}`}>
+                        <textarea
+                          value={editText}
+                          onChange={(e) => setEditText(e.target.value)}
+                          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); saveEdit(); } }}
+                          autoFocus
+                          rows={2}
+                          className="w-full resize-none rounded-lg bg-transparent px-2.5 py-1.5 text-sm leading-relaxed text-coffee focus:outline-none"
+                        />
+                        <div className="flex justify-end gap-1.5 px-1 pb-1">
+                          <button onClick={() => setEditingId(null)} className="rounded px-2 py-0.5 text-[10px] text-coffee-light/50 hover:bg-black/5">取消</button>
+                          <button onClick={saveEdit} className="rounded bg-accent/10 px-2 py-0.5 text-[10px] font-medium text-accent hover:bg-accent/20">保存</button>
+                        </div>
+                      </div>
+                    ) : (
+                      /* Display mode */
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (canSelect) setSelectedId(msg.id);
+                          else if (!picking) startEdit(msg);
+                        }}
+                        className={`rounded-xl px-3.5 py-2.5 text-left text-sm leading-relaxed transition-all ${
+                          isOther ? "bg-white text-coffee" : "bg-[#95EC69] text-coffee"
+                        } ${canSelect ? "cursor-pointer hover:opacity-80" : "cursor-pointer"}`}
+                        style={isSelected ? { boxShadow: "0 0 0 2px #C45C6A" } : undefined}
+                      >
+                        {msg.text}
+                        {msg.edited && (
+                          <span className="ml-1.5 text-[10px] text-coffee-light/40">已编辑</span>
+                        )}
+                      </button>
+                    )}
+
+                    {/* Focus/Selected badge */}
+                    {isSelected && !isEditing && (
                       <span className="absolute -right-1 -top-2.5 rounded-full bg-accent px-2 py-0.5 text-[10px] font-medium text-white shadow-sm">
                         {picking ? "已选" : "聚焦"}
                       </span>
                     )}
-                  </button>
+
+                    {/* Delete button (visible on hover) */}
+                    {!isEditing && (
+                      <button
+                        onClick={(e) => { e.stopPropagation(); deleteMessage(msg.id); }}
+                        className={`absolute ${isOther ? "-right-6" : "-left-6"} top-1 rounded-full p-0.5 text-coffee-light/0 transition-colors hover:text-red-400 group-hover:text-coffee-light/30`}
+                        style={{ color: "rgba(107,91,84,0.2)" }}
+                        aria-label="删除"
+                      >
+                        <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+                        </svg>
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })}
+
+            {/* Add message button */}
+            {addingMsg ? (
+              <div className="mt-2 rounded-xl bg-white p-3">
+                <div className="mb-2 flex gap-2">
+                  <button
+                    onClick={() => setNewMsgSender("other")}
+                    className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                      newMsgSender === "other" ? "bg-white text-coffee shadow-sm" : "text-coffee-light/50"
+                    }`}
+                    style={newMsgSender === "other" ? { boxShadow: "0 0 0 1px #E8E0D8" } : undefined}
+                  >
+                    TA
+                  </button>
+                  <button
+                    onClick={() => setNewMsgSender("self")}
+                    className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                      newMsgSender === "self" ? "bg-[#95EC69]/30 text-coffee shadow-sm" : "text-coffee-light/50"
+                    }`}
+                  >
+                    我
+                  </button>
+                </div>
+                <textarea
+                  value={newMsgText}
+                  onChange={(e) => setNewMsgText(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); addMessage(); } }}
+                  placeholder="输入消息内容…"
+                  rows={2}
+                  autoFocus
+                  className="w-full resize-none rounded-lg border border-warm-border bg-cream px-3 py-2 text-sm leading-relaxed placeholder:text-coffee-light/30 focus:outline-none"
+                />
+                <div className="mt-2 flex justify-end gap-2">
+                  <button onClick={() => { setAddingMsg(false); setNewMsgText(""); }} className="rounded px-3 py-1 text-xs text-coffee-light/50 hover:bg-black/5">取消</button>
+                  <button onClick={addMessage} disabled={!newMsgText.trim()} className="rounded bg-accent/10 px-3 py-1 text-xs font-medium text-accent hover:bg-accent/20 disabled:opacity-30">添加</button>
+                </div>
+              </div>
+            ) : (
+              <button
+                onClick={() => setAddingMsg(true)}
+                className="mt-2 flex w-full items-center justify-center gap-1 rounded-xl border border-dashed border-coffee-light/20 py-2.5 text-xs text-coffee-light/40 transition-colors hover:border-coffee-light/40 hover:text-coffee-light"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+                补充一条消息
+              </button>
+            )}
           </div>
+
+          {/* Edit hint */}
+          <p className="text-center text-[11px] text-coffee-light/40">
+            点击气泡可编辑内容，点 × 可删除
+          </p>
 
           {/* Selected message callout */}
           {selectedMsg && !picking && (
@@ -332,11 +521,11 @@ export default function ScreenshotPage() {
                   我想换一句分析
                 </button>
                 <button
-                  onClick={() => selectedId && setPhase("persona")}
-                  disabled={!selectedId}
-                  className="flex-1 rounded-2xl bg-accent py-3.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-accent-hover hover:shadow-md active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-30"
+                  onClick={handleAnalyzeWithDefault}
+                  disabled={!selectedId || !persona}
+                  className="flex-1 rounded-2xl bg-accent py-3.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-accent-hover hover:shadow-md active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  就分析这句 →
+                  {persona ? `让${persona.name}听 →` : "就分析这句 →"}
                 </button>
               </>
             ) : (
@@ -348,11 +537,11 @@ export default function ScreenshotPage() {
                   取消
                 </button>
                 <button
-                  onClick={() => { setPicking(false); if (selectedId) setPhase("persona"); }}
-                  disabled={!selectedId}
-                  className="flex-1 rounded-2xl bg-accent py-3.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-accent-hover hover:shadow-md active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-30"
+                  onClick={() => { setPicking(false); handleAnalyzeWithDefault(); }}
+                  disabled={!selectedId || !persona}
+                  className="flex-1 rounded-2xl bg-accent py-3.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-accent-hover hover:shadow-md active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  就分析这句 →
+                  {persona ? `让${persona.name}听 →` : "就分析这句 →"}
                 </button>
               </>
             )}
@@ -360,10 +549,9 @@ export default function ScreenshotPage() {
         </div>
       )}
 
-      {/* ===== Phase: persona picker ===== */}
+      {/* ===== Phase: persona picker (for "换个人听听") ===== */}
       {phase === "persona" && selectedMsg && (
         <div className="space-y-6">
-          {/* Selected message reminder */}
           <div className="overflow-hidden rounded-2xl bg-white">
             <div className="flex">
               <div className="w-1.5 shrink-0 bg-accent" />
@@ -376,15 +564,17 @@ export default function ScreenshotPage() {
             </div>
           </div>
 
-          {/* Persona grid */}
           <div>
             <p className="mb-4 text-center text-sm font-medium">选一个人来帮你听</p>
             <div className="grid grid-cols-2 gap-3">
               {PERSONAS.map((p) => (
                 <button
                   key={p.id}
-                  onClick={() => handlePickPersona(p)}
-                  className="rounded-2xl bg-white/80 p-4 text-left transition-all hover:bg-white hover:shadow-sm active:scale-[0.98]"
+                  onClick={() => triggerAnalysis(p)}
+                  className={`rounded-2xl p-4 text-left transition-all hover:bg-white hover:shadow-sm active:scale-[0.98] ${
+                    persona?.id === p.id ? "bg-white shadow-sm" : "bg-white/80"
+                  }`}
+                  style={persona?.id === p.id ? { boxShadow: `0 0 0 2px ${p.color}` } : undefined}
                 >
                   <span className="text-sm font-semibold" style={{ color: p.color }}>
                     {p.name}
@@ -397,7 +587,6 @@ export default function ScreenshotPage() {
             </div>
           </div>
 
-          {/* Back */}
           <button
             onClick={() => setPhase("chat")}
             className="flex w-full items-center justify-center gap-1.5 text-xs text-coffee-light/40 transition-colors hover:text-coffee-light"
@@ -411,29 +600,20 @@ export default function ScreenshotPage() {
       {/* ===== Phase: analyzing ===== */}
       {phase === "analyzing" && persona && selectedMsg && (
         <div className="space-y-6">
-          {/* Persona badge */}
           <div className="flex items-center justify-center gap-2 pt-2">
             <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: persona.color }} />
             <span className="text-sm font-medium" style={{ color: persona.color }}>
               {persona.name}
             </span>
           </div>
-
-          {/* Focused sentence */}
           <div className="rounded-2xl px-5 py-4" style={{ backgroundColor: persona.lightColor }}>
             <p className="text-center font-serif text-lg leading-relaxed" style={{ color: persona.color }}>
               &ldquo;{selectedMsg.text}&rdquo;
             </p>
           </div>
-
           <div className="flex flex-col items-center gap-3 py-8">
-            <div
-              className="h-8 w-8 animate-spin rounded-full border-2 border-warm-border"
-              style={{ borderTopColor: persona.color }}
-            />
-            <p className="text-sm font-medium text-coffee-light">
-              {persona.name}正在听……
-            </p>
+            <div className="h-8 w-8 animate-spin rounded-full border-2 border-warm-border" style={{ borderTopColor: persona.color }} />
+            <p className="text-sm font-medium text-coffee-light">{persona.name}正在听……</p>
           </div>
         </div>
       )}
@@ -441,17 +621,12 @@ export default function ScreenshotPage() {
       {/* ===== Phase: result ===== */}
       {phase === "result" && persona && analysis && selectedMsg && (
         <div className="space-y-8">
-          {/* ---- Saveable area ---- */}
           <div ref={resultRef} className="space-y-6 rounded-3xl bg-cream px-1 py-2">
-            {/* Persona badge */}
             <div className="flex items-center justify-center gap-2">
               <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: persona.color }} />
-              <span className="text-sm font-medium" style={{ color: persona.color }}>
-                {persona.name}的解读
-              </span>
+              <span className="text-sm font-medium" style={{ color: persona.color }}>{persona.name}的解读</span>
             </div>
 
-            {/* Focused sentence block */}
             <div className="rounded-2xl px-5 py-4" style={{ backgroundColor: persona.lightColor }}>
               <p className="text-center text-xs text-coffee-light/50">聚焦这句话</p>
               <p className="mt-2 text-center font-serif text-lg font-semibold leading-relaxed">
@@ -459,85 +634,49 @@ export default function ScreenshotPage() {
               </p>
             </div>
 
-            {/* True meaning */}
             <div className="px-1">
-              <p className="font-serif text-xl font-bold leading-relaxed sm:text-2xl">
-                {analysis.true_meaning}
-              </p>
+              <p className="font-serif text-xl font-bold leading-relaxed sm:text-2xl">{analysis.true_meaning}</p>
             </div>
 
-            {/* Signature block */}
             {analysis.signature_block && (
-              <div
-                className="rounded-2xl px-6 py-5"
-                style={{
-                  borderLeft: `3px solid ${persona.color}`,
-                  backgroundColor: `${persona.color}0D`,
-                }}
-              >
-                <h3 className="text-sm font-semibold tracking-wide" style={{ color: persona.color }}>
-                  {analysis.signature_block.title}
-                </h3>
-                <p className="mt-2 text-[15px] leading-relaxed text-coffee">
-                  {analysis.signature_block.content}
-                </p>
+              <div className="rounded-2xl px-6 py-5" style={{ borderLeft: `3px solid ${persona.color}`, backgroundColor: `${persona.color}0D` }}>
+                <h3 className="text-sm font-semibold tracking-wide" style={{ color: persona.color }}>{analysis.signature_block.title}</h3>
+                <p className="mt-2 text-[15px] leading-relaxed text-coffee">{analysis.signature_block.content}</p>
               </div>
             )}
 
-            {/* Replies */}
             {analysis.replies.length > 0 && (
               <div>
-                <h3 className="mb-3 text-sm font-medium text-coffee-light">
-                  {persona.name}教你这样回
-                </h3>
+                <h3 className="mb-3 text-sm font-medium text-coffee-light">{persona.name}教你这样回</h3>
                 <div className="grid gap-3 sm:grid-cols-3">
                   {analysis.replies.map((reply, i) => (
-                    <ReplyCard
-                      key={i}
-                      style={reply.style}
-                      text={reply.text}
-                      color={persona.color}
-                      lightColor={persona.lightColor}
-                    />
+                    <ReplyCard key={i} style={reply.style} text={reply.text} color={persona.color} lightColor={persona.lightColor} />
                   ))}
                 </div>
               </div>
             )}
 
-            {/* No-reply guidance */}
             {!analysis.need_reply && analysis.no_reply_guidance && (
               <div className="overflow-hidden rounded-2xl bg-white/80">
                 <div className="flex">
                   <div className="w-1.5 shrink-0 opacity-60" style={{ backgroundColor: persona.color }} />
                   <div className="px-6 py-5">
-                    <span
-                      className="inline-block rounded-full px-3 py-0.5 text-xs font-medium"
-                      style={{ backgroundColor: persona.lightColor, color: persona.color }}
-                    >
+                    <span className="inline-block rounded-full px-3 py-0.5 text-xs font-medium" style={{ backgroundColor: persona.lightColor, color: persona.color }}>
                       {persona.name}觉得不必回
                     </span>
-                    <p className="mt-3 text-base leading-relaxed italic text-coffee-light">
-                      &ldquo;{analysis.no_reply_guidance}&rdquo;
-                    </p>
+                    <p className="mt-3 text-base leading-relaxed italic text-coffee-light">&ldquo;{analysis.no_reply_guidance}&rdquo;</p>
                   </div>
                 </div>
               </div>
             )}
           </div>
-          {/* ---- End saveable area ---- */}
 
-          {/* Expandable: emotion + warnings */}
           {showMore && (
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="rounded-2xl bg-white/80 p-5">
                 <div className="mb-4 flex items-center justify-between">
                   <span className="text-sm font-medium text-coffee-light">情绪感知</span>
-                  <span
-                    className="rounded-full px-3 py-0.5 text-xs font-medium"
-                    style={{ backgroundColor: persona.lightColor, color: persona.color }}
-                  >
-                    {analysis.emotion}
-                  </span>
+                  <span className="rounded-full px-3 py-0.5 text-xs font-medium" style={{ backgroundColor: persona.lightColor, color: persona.color }}>{analysis.emotion}</span>
                 </div>
                 <TemperatureBar ratio={analysis.emotion_intensity} color={persona.color} />
               </div>
@@ -546,9 +685,7 @@ export default function ScreenshotPage() {
                   {analysis.warnings.map((w, i) => (
                     <div key={i} className="flex flex-1 overflow-hidden rounded-2xl bg-[#FFF8EE]">
                       <div className="w-1 shrink-0 bg-[#F0C36D]" />
-                      <div className="px-4 py-3 text-sm leading-relaxed">
-                        <span className="mr-1.5">⚠️</span>{w}
-                      </div>
+                      <div className="px-4 py-3 text-sm leading-relaxed"><span className="mr-1.5">⚠️</span>{w}</div>
                     </div>
                   ))}
                 </div>
@@ -556,59 +693,30 @@ export default function ScreenshotPage() {
             </div>
           )}
 
-          {/* Bottom 3 actions */}
           <div className="grid grid-cols-3 gap-3 pt-2">
-            <button
-              onClick={() => setShowMore(!showMore)}
-              className="flex flex-col items-center gap-1.5 rounded-2xl border border-warm-border py-3.5 text-coffee-light transition-colors hover:bg-white"
-            >
+            <button onClick={() => setShowMore(!showMore)} className="flex flex-col items-center gap-1.5 rounded-2xl border border-warm-border py-3.5 text-coffee-light transition-colors hover:bg-white">
               <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                {showMore ? (
-                  <><polyline points="18 15 12 9 6 15" /></>
-                ) : (
-                  <><circle cx="12" cy="12" r="10" /><line x1="12" y1="16" x2="12" y2="12" /><line x1="12" y1="8" x2="12.01" y2="8" /></>
-                )}
+                {showMore ? <polyline points="18 15 12 9 6 15" /> : <><circle cx="12" cy="12" r="10" /><line x1="12" y1="16" x2="12" y2="12" /><line x1="12" y1="8" x2="12.01" y2="8" /></>}
               </svg>
               <span className="text-xs font-medium">{showMore ? "收起" : "看更多"}</span>
             </button>
-            <button
-              onClick={() => triggerAnalysis(persona)}
-              className="flex flex-col items-center gap-1.5 rounded-2xl border border-warm-border py-3.5 text-coffee-light transition-colors hover:bg-white"
-            >
+            <button onClick={() => triggerAnalysis(persona)} className="flex flex-col items-center gap-1.5 rounded-2xl border border-warm-border py-3.5 text-coffee-light transition-colors hover:bg-white">
               <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                <polyline points="23 4 23 10 17 10" />
-                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+                <polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
               </svg>
               <span className="text-xs font-medium">再听一次</span>
             </button>
-            <button
-              onClick={handleSaveImage}
-              disabled={saving}
-              className="flex flex-col items-center gap-1.5 rounded-2xl border border-warm-border py-3.5 text-coffee-light transition-colors hover:bg-white disabled:opacity-40"
-            >
+            <button onClick={handleSaveImage} disabled={saving} className="flex flex-col items-center gap-1.5 rounded-2xl border border-warm-border py-3.5 text-coffee-light transition-colors hover:bg-white disabled:opacity-40">
               <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                <polyline points="7 10 12 15 17 10" />
-                <line x1="12" y1="15" x2="12" y2="3" />
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" />
               </svg>
               <span className="text-xs font-medium">{saving ? "生成中…" : "存为图"}</span>
             </button>
           </div>
 
-          {/* Secondary actions */}
           <div className="flex gap-3">
-            <button
-              onClick={() => setPhase("persona")}
-              className="flex-1 rounded-2xl border border-warm-border py-3 text-xs font-medium text-coffee-light transition-colors hover:bg-white"
-            >
-              换个人听听
-            </button>
-            <button
-              onClick={() => { setAnalysis(null); setPersona(null); setShowMore(false); setPhase("chat"); }}
-              className="flex-1 rounded-2xl border border-warm-border py-3 text-xs font-medium text-coffee-light transition-colors hover:bg-white"
-            >
-              换一句分析
-            </button>
+            <button onClick={() => setPhase("persona")} className="flex-1 rounded-2xl border border-warm-border py-3 text-xs font-medium text-coffee-light transition-colors hover:bg-white">换个人听听</button>
+            <button onClick={() => { setAnalysis(null); setShowMore(false); setPhase("chat"); }} className="flex-1 rounded-2xl border border-warm-border py-3 text-xs font-medium text-coffee-light transition-colors hover:bg-white">换一句分析</button>
           </div>
         </div>
       )}
@@ -640,60 +748,28 @@ function TemperatureBar({ ratio, color }: { ratio: number; color: string }) {
   return (
     <div>
       <div className="relative h-2 w-full overflow-hidden rounded-full bg-gradient-to-r from-[#5B8DEF] via-[#E8DDD4] to-[#E87A5D]">
-        <div
-          className="absolute top-1/2 h-4.5 w-4.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-md"
-          style={{ left: `${clamped}%`, backgroundColor: color }}
-        />
+        <div className="absolute top-1/2 h-4.5 w-4.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-md" style={{ left: `${clamped}%`, backgroundColor: color }} />
       </div>
       <div className="mt-1.5 flex justify-between text-[10px] text-coffee-light/40">
-        <span>消极</span>
-        <span>积极</span>
+        <span>消极</span><span>积极</span>
       </div>
     </div>
   );
 }
 
-function ReplyCard({
-  style,
-  text,
-  color,
-  lightColor,
-}: {
-  style: string;
-  text: string;
-  color: string;
-  lightColor: string;
-}) {
+function ReplyCard({ style, text, color, lightColor }: { style: string; text: string; color: string; lightColor: string }) {
   const [copied, setCopied] = useState(false);
-
   function handleCopy() {
-    navigator.clipboard.writeText(text).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    });
+    navigator.clipboard.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
   }
-
   return (
     <div className="group relative rounded-2xl bg-white/80 p-4 transition-shadow hover:shadow-sm">
-      <span
-        className="inline-block rounded-full px-2.5 py-0.5 text-xs font-medium"
-        style={{ backgroundColor: lightColor, color }}
-      >
-        {style}
-      </span>
+      <span className="inline-block rounded-full px-2.5 py-0.5 text-xs font-medium" style={{ backgroundColor: lightColor, color }}>{style}</span>
       <p className="mt-2 pr-6 text-sm leading-relaxed">{text}</p>
-      <button
-        onClick={handleCopy}
-        className="absolute right-3 top-3 rounded-md p-1 text-coffee-light/30 transition-colors hover:text-coffee-light"
-        style={copied ? { color } : undefined}
-        aria-label="复制"
-      >
-        {copied ? (
-          <span className="text-xs font-medium">✓</span>
-        ) : (
+      <button onClick={handleCopy} className="absolute right-3 top-3 rounded-md p-1 text-coffee-light/30 transition-colors hover:text-coffee-light" style={copied ? { color } : undefined} aria-label="复制">
+        {copied ? <span className="text-xs font-medium">✓</span> : (
           <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+            <rect x="9" y="9" width="13" height="13" rx="2" ry="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
           </svg>
         )}
       </button>

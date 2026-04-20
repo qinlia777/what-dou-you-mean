@@ -231,8 +231,8 @@ function HomeContent() {
       <button
         onClick={handleSubmit}
         disabled={!canSubmit}
-        className="mt-7 w-full rounded-2xl py-4 text-base font-semibold text-white shadow-sm transition-all hover:shadow-md active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-30 disabled:shadow-none"
-        style={{ backgroundColor: canSubmit ? persona.color : undefined }}
+        className="mt-7 w-full rounded-2xl py-4 text-base font-semibold text-white shadow-sm transition-all hover:shadow-md active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 disabled:shadow-none"
+        style={{ backgroundColor: persona.color }}
       >
         {status === "loading"
           ? `${persona.name}正在听…`
